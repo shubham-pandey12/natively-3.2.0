@@ -12,6 +12,9 @@ const MIN_SPEECH_SAMPLES = SAMPLE_RATE * 0.12;
 // While an answer is in flight, a backchannel ("mm-hmm") must not cancel it.
 const BARGE_IN_SPEECH_SAMPLES = SAMPLE_RATE * 0.6;
 const KEY_CHECK_MS = 5_000;
+// The supervisor's 6 s watchdog is off for OpenRouter (a whole HTTP reply often
+// takes longer), so a request that never starts streaming fails here instead.
+const FIRST_CHUNK_MS = 12_000;
 const RETRYABLE = new Set<LiveBrainErrorCode>(['network', 'rate_limited', 'protocol']);
 const TRANSCRIPT_LIMIT = 4_000;
 const PROTOCOL = 'For the supplied interviewer audio, put "Transcript: " followed by the verbatim spoken words on one line. '
@@ -104,6 +107,8 @@ export class OpenRouterAudioBrain implements LiveBrain {
     private request?: { controller: AbortController; responseId?: string };
     private sequence = 0;
     private clarificationPending = false;
+    private transcribedId?: string;
+    private retryTimer?: ReturnType<typeof setTimeout>;
     private readonly handleAbort = () => { void this.stop(); };
 
     constructor(options: Options) {
@@ -211,6 +216,7 @@ export class OpenRouterAudioBrain implements LiveBrain {
         this.context?.signal.removeEventListener('abort', this.handleAbort);
         this.context = undefined;
         clearTimeout(this.timer);
+        clearTimeout(this.retryTimer);
         this.clearAudio();
         this.cancelResponse('stop');
         this.history = [];
@@ -246,6 +252,7 @@ export class OpenRouterAudioBrain implements LiveBrain {
         const request: NonNullable<typeof this.request> = { controller: new AbortController() };
         this.request = request;
         const timeout = setTimeout(() => request.controller.abort(), 25_000);
+        let firstChunk: ReturnType<typeof setTimeout> | undefined = setTimeout(() => request.controller.abort(), FIRST_CHUNK_MS);
         let transcriptHeader = '';
         let transcript: string | undefined = pcm ? undefined : '';
         let answer = '';
@@ -263,6 +270,8 @@ export class OpenRouterAudioBrain implements LiveBrain {
             }, { signal: request.controller.signal });
             for await (const chunk of stream) {
                 if (this.request !== request) return;
+                clearTimeout(firstChunk);
+                firstChunk = undefined;
                 this.emit({ type: 'provider_response_progress' });
                 const choice = chunk.choices[0];
                 if (choice?.finish_reason === 'stop') finished = true;
@@ -277,9 +286,11 @@ export class OpenRouterAudioBrain implements LiveBrain {
                     }
                     transcript = header.slice('Transcript:'.length).trim();
                     delta = transcriptHeader.slice(newline + 1);
-                    if (transcript) this.emit({
-                        type: 'interviewer_transcript', text: transcript, final: true, at: speech.at, itemId: speech.id,
-                    });
+                    // A retry re-reads the same audio: do not record the question twice.
+                    if (transcript && this.transcribedId !== speech.id) {
+                        this.transcribedId = speech.id;
+                        this.emit({ type: 'interviewer_transcript', text: transcript, final: true, at: speech.at, itemId: speech.id });
+                    }
                 }
                 if (this.request !== request) return;
                 if ((pcm && !transcript) || !delta) continue;
@@ -312,9 +323,10 @@ export class OpenRouterAudioBrain implements LiveBrain {
             // reached the overlay, so the retry cannot duplicate it.
             if (!retried && !request.responseId && RETRYABLE.has(code) && this.context === context) {
                 console.warn('[LiveBrain:openrouter] retrying turn', { code });
-                await new Promise(resolve => setTimeout(resolve, code === 'rate_limited' ? 1_000 : 250));
+                clearTimeout(timeout);
+                clearTimeout(firstChunk);
+                await new Promise(resolve => { this.retryTimer = setTimeout(resolve, code === 'rate_limited' ? 1_000 : 250); });
                 if (this.context === context && !this.request && !this.speech) {
-                    clearTimeout(timeout);
                     return this.answer(pcm, context, speech, true);
                 }
                 return;
@@ -322,6 +334,7 @@ export class OpenRouterAudioBrain implements LiveBrain {
             this.emit({ type: 'error', code, fatal: true });
         } finally {
             clearTimeout(timeout);
+            clearTimeout(firstChunk);
         }
     }
 

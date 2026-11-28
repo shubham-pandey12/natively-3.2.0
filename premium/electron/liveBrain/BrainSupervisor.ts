@@ -25,6 +25,7 @@ const ROLLOVER_MS = {
     'amazon-sonic': 7.5 * 60_000,
 };
 const MAX_AUDIO_SAMPLES = 160_000; // 10 s of 16 kHz PCM
+const PREROLL_SAMPLES = 16_000; // 1 s before OpenRouter detects a turn
 const MAX_RESPONSE_CHARS = 16_000; // notebook only; the overlay receives the entire stream
 const NO_RESPONSE_MS = 6_000;
 const BARGE_IN_GRACE_MS = 1_500;
@@ -62,6 +63,10 @@ export class BrainSupervisor<Timer> {
     private response?: { id: string; text: string };
     private audio: Int16Array[] = [];
     private audioSamples = 0;
+    /** OpenRouter: between its speech start and stop, the turn audio is recorded. */
+    private openRouterTurnOpen = false;
+    private preroll: Int16Array[] = [];
+    private prerollSamples = 0;
     private candidates: { text: string; at: number }[] = [];
     private quoteAfter = 0;
     private rolloverAt?: number;
@@ -231,12 +236,20 @@ export class BrainSupervisor<Timer> {
     pushAudio(pcm: Int16Array): void {
         if (this.stopped || this.current?.id === 'pipeline' || !pcm.length) return;
         // OpenRouter answers a turn only after it ends, so it fails after the
-        // question. Keep that turn's audio so the next provider can answer it.
-        if (!this.active?.ready || this.standby || this.active.brain.id === 'openrouter-audio') {
+        // question. Record only that turn (speech start to stop, plus preroll)
+        // so silence while the request is in flight cannot evict the question.
+        const openRouter = !this.standby && this.active?.ready === true && this.active.brain.id === 'openrouter-audio';
+        if (!this.active?.ready || this.standby || (openRouter && this.openRouterTurnOpen)) {
             const chunk = new Int16Array(pcm.subarray(Math.max(0, pcm.length - MAX_AUDIO_SAMPLES)));
             this.audio.push(chunk);
             this.audioSamples += chunk.length;
             while (this.audioSamples > MAX_AUDIO_SAMPLES) this.audioSamples -= this.audio.shift()!.length;
+        }
+        if (openRouter) {
+            const chunk = new Int16Array(pcm.subarray(Math.max(0, pcm.length - PREROLL_SAMPLES)));
+            this.preroll.push(chunk);
+            this.prerollSamples += chunk.length;
+            while (this.prerollSamples > PREROLL_SAMPLES) this.prerollSamples -= this.preroll.shift()!.length;
         }
         if (this.active?.ready) this.active.brain.pushInterviewerAudio(pcm, 16_000);
     }
@@ -258,7 +271,10 @@ export class BrainSupervisor<Timer> {
         // Flux decides turn ends from the speech itself. A capture VAD stop on
         // noise or filler gets no Flux turn, so it must not count as a missed
         // response; only Flux's own speech stop arms the watchdog.
-        if (source === 'capture' && (lease.brain.id === 'deepgram-flux' || lease.brain.id === 'openrouter-audio')) return;
+        if (source === 'capture' && lease.brain.id === 'deepgram-flux') return;
+        // OpenRouter waits for a whole HTTP reply, often past 6 s; its own
+        // first-chunk and request timeouts fail the turn instead.
+        if (lease.brain.id === 'openrouter-audio') return;
         if (this.responseTimeout !== undefined || (this.latestSpeechStop !== undefined && at - this.latestSpeechStop < 1_500)) return;
         this.latestSpeechStop = at;
         this.responseTimeoutSource = source;
@@ -378,7 +394,15 @@ export class BrainSupervisor<Timer> {
         if (event.type === 'interviewer_speech_started') {
             this.speaking = true;
             this.clearResponseTimeout();
+            if (lease.brain.id === 'openrouter-audio') {
+                // A new turn replaces any unanswered or cancelled one, as it does
+                // inside OpenRouter itself.
+                this.audio = [...this.preroll];
+                this.audioSamples = this.prerollSamples;
+                this.openRouterTurnOpen = true;
+            }
         }
+        if (event.type === 'interviewer_speech_stopped' && lease.brain.id === 'openrouter-audio') this.openRouterTurnOpen = false;
         if (event.type === 'interviewer_speech_stopped') this.noteSpeechStop(event.at, 'provider');
         if (event.type === 'provider_response_progress' && this.responseTimeout !== undefined && !this.speaking) {
             this.missed = 0;
@@ -484,6 +508,13 @@ export class BrainSupervisor<Timer> {
             });
         }
         this.clearAudio();
+        this.resetOpenRouterTurn();
+        if (id === 'openrouter-audio') {
+            // Replayed audio does not pass through pushAudio. Seed it as preroll
+            // so the turn it opens stays replayable if OpenRouter fails too.
+            this.preroll = [...audio];
+            this.prerollSamples = this.audioSamplesOf(audio);
+        }
         for (const chunk of audio) lease.brain.pushInterviewerAudio(chunk, 16_000);
         for (const candidate of this.candidates.splice(0)) {
             if (candidate.at >= this.quoteAfter) lease.brain.addCandidateText(candidate.text, candidate.at);
@@ -595,6 +626,7 @@ export class BrainSupervisor<Timer> {
         }
         if (lease !== this.active) return;
         this.finishActiveResponse(lease, 'failed');
+        this.resetOpenRouterTurn();
         this.active = undefined;
         this.speaking = false;
         this.missed = 0;
@@ -650,6 +682,8 @@ export class BrainSupervisor<Timer> {
     }
 
     private clearAudio(): void { this.audio = []; this.audioSamples = 0; }
+    private audioSamplesOf(chunks: Int16Array[]): number { return chunks.reduce((sum, chunk) => sum + chunk.length, 0); }
+    private resetOpenRouterTurn(): void { this.openRouterTurnOpen = false; this.preroll = []; this.prerollSamples = 0; }
     private clearResponseTimeout(): void {
         if (this.responseTimeout !== undefined) this.options.clock.clearTimeout(this.responseTimeout);
         this.responseTimeout = undefined;

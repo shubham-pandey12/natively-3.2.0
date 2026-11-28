@@ -614,23 +614,89 @@ test('A failing realtime provider hands its buffered audio to OpenRouter', async
     h.supervisor.stop();
 });
 
-test('OpenRouter failing after a question replays that question to the next provider', async () => {
+test('OpenRouter failing after a question replays that question, not the silence after it', async () => {
     const h = rig('openrouter-audio', 0, ['openrouter-audio', 'gemini-live']);
     h.supervisor.start();
     await flush();
     const openrouter = h.supervisor.current;
     assert.equal(openrouter.id, 'openrouter-audio');
-    h.supervisor.pushAudio(new Int16Array([1]));
-    openrouter.emit({ type: 'response_started', responseId: 'r1', at: h.clock.now() });
-    openrouter.emit({ type: 'response_done', responseId: 'r1', status: 'completed', finalText: 'First answer.' });
+    h.supervisor.pushAudio(new Int16Array([1])); // preroll
+    openrouter.emit({ type: 'interviewer_speech_started', at: h.clock.now(), itemId: 'q1' });
     h.supervisor.pushAudio(new Int16Array([7]));
-    h.supervisor.pushAudio(new Int16Array([8]));
-    openrouter.emit({ type: 'response_started', responseId: 'r2', at: h.clock.now() });
+    openrouter.emit({ type: 'interviewer_speech_stopped', at: h.clock.now(), itemId: 'q1' });
+    for (let i = 0; i < 12; i++) h.supervisor.pushAudio(new Int16Array(16_000)); // 12 s of in-flight silence
+    openrouter.emit({ type: 'response_started', responseId: 'q1', at: h.clock.now() });
     openrouter.emit({ type: 'error', code: 'network', fatal: true });
     await flush();
     const gemini = h.supervisor.current;
     assert.equal(gemini.id, 'gemini-live');
-    assert.deepEqual(gemini.audio.map(chunk => [...chunk.pcm]), [[7], [8]], 'only the unanswered question is replayed');
+    assert.deepEqual(gemini.audio.map(chunk => [...chunk.pcm]), [[1], [7]]);
+    h.supervisor.stop();
+});
+
+test('OpenRouter does not replay a question it already answered', async () => {
+    const h = rig('openrouter-audio', 0, ['openrouter-audio', 'gemini-live']);
+    h.supervisor.start();
+    await flush();
+    const openrouter = h.supervisor.current;
+    openrouter.emit({ type: 'interviewer_speech_started', at: h.clock.now(), itemId: 'q1' });
+    h.supervisor.pushAudio(new Int16Array([4]));
+    openrouter.emit({ type: 'interviewer_speech_stopped', at: h.clock.now(), itemId: 'q1' });
+    openrouter.emit({ type: 'response_started', responseId: 'q1', at: h.clock.now() });
+    openrouter.emit({ type: 'response_done', responseId: 'q1', status: 'completed', finalText: 'Answer.' });
+    openrouter.emit({ type: 'error', code: 'network', fatal: true });
+    await flush();
+    assert.deepEqual(h.supervisor.current.audio, []);
+    h.supervisor.stop();
+});
+
+test('An OpenRouter barge-in replaces the cancelled question in the replay buffer', async () => {
+    const h = rig('openrouter-audio', 0, ['openrouter-audio', 'gemini-live']);
+    h.supervisor.start();
+    await flush();
+    const openrouter = h.supervisor.current;
+    openrouter.emit({ type: 'interviewer_speech_started', at: h.clock.now(), itemId: 'q1' });
+    h.supervisor.pushAudio(new Int16Array([2]));
+    openrouter.emit({ type: 'interviewer_speech_stopped', at: h.clock.now(), itemId: 'q1' });
+    openrouter.emit({ type: 'response_started', responseId: 'q1', at: h.clock.now() });
+    h.supervisor.pushAudio(new Int16Array(16_000)); // pushes q1 out of the 1 s preroll
+    openrouter.emit({ type: 'interviewer_speech_started', at: h.clock.now(), itemId: 'q2' });
+    openrouter.emit({ type: 'response_done', responseId: 'q1', status: 'cancelled', cancelReason: 'interviewer_barge_in' });
+    h.supervisor.pushAudio(new Int16Array([9]));
+    openrouter.emit({ type: 'error', code: 'auth', fatal: true });
+    await flush();
+    const replayed = h.supervisor.current.audio.map(chunk => [...chunk.pcm]);
+    assert.deepEqual(replayed.at(-1), [9]);
+    assert.equal(replayed.some(pcm => pcm.length === 1 && pcm[0] === 2), false, 'cancelled q1 is not replayed');
+    h.supervisor.stop();
+});
+
+test('Audio buffered before OpenRouter is ready stays replayable if OpenRouter then fails', async () => {
+    const h = rig('openrouter-audio', 0, ['openrouter-audio', 'gemini-live']);
+    h.supervisor.start();
+    h.supervisor.pushAudio(new Int16Array([3])); // during the key check
+    await flush();
+    const openrouter = h.supervisor.current;
+    assert.deepEqual(openrouter.audio.map(chunk => [...chunk.pcm]), [[3]]);
+    openrouter.emit({ type: 'interviewer_speech_started', at: h.clock.now(), itemId: 'q1' });
+    openrouter.emit({ type: 'error', code: 'network', fatal: true });
+    await flush();
+    assert.deepEqual(h.supervisor.current.audio.map(chunk => [...chunk.pcm]), [[3]]);
+    h.supervisor.stop();
+});
+
+test('OpenRouter slow replies do not trip the 6 s no-response watchdog', async () => {
+    const h = rig('openrouter-audio', 0, ['openrouter-audio', 'gemini-live']);
+    h.supervisor.start();
+    await flush();
+    const openrouter = h.supervisor.current;
+    for (const id of ['q1', 'q2', 'q3']) {
+        openrouter.emit({ type: 'interviewer_speech_stopped', at: h.clock.now(), itemId: id });
+        h.supervisor.noteSpeechStop(h.clock.now(), 'capture');
+        h.clock.advance(20_000);
+        await flush();
+    }
+    assert.equal(h.supervisor.current, openrouter);
     h.supervisor.stop();
 });
 

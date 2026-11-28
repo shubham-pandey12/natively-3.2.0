@@ -162,3 +162,20 @@ test('OpenRouter keeps an in-flight answer through a short backchannel', { timeo
     brain.pushInterviewerAudio(new Int16Array(6_400).fill(600), 16_000); // keeps talking past 0.6 s
     assert.equal(requestSignal.aborted, true);
 });
+
+test('OpenRouter records the interviewer transcript once when a turn is retried', { timeout: 5_000 }, async t => {
+    let calls = 0;
+    const { brain, events, waitFor } = await start(t, async () => {
+        calls++;
+        if (calls === 1) {
+            // Transcript arrives, then the stream ends without finishing.
+            return new Response('data: ' + JSON.stringify({ choices: [{ delta: { content: 'Transcript: How do you scale it?' + String.fromCharCode(10) }, finish_reason: null }] }) + String.fromCharCode(10, 10) + 'data: [DONE]' + String.fromCharCode(10, 10));
+        }
+        return completion('Transcript: How would you scale it?' + String.fromCharCode(10) + 'Shard it.');
+    });
+    const done = waitFor('response_done');
+    brain.pushInterviewerAudio(new Int16Array(3_200).fill(600), 16_000);
+    assert.equal((await done).status, 'completed');
+    assert.equal(calls, 2);
+    assert.deepEqual(events.filter(event => event.type === 'interviewer_transcript').map(event => event.text), ['How do you scale it?']);
+});

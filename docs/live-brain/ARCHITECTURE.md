@@ -129,6 +129,7 @@ switch (config.brain) {
   case 'deepgram-voice-agent': return new DeepgramVoiceAgentBrain(deps);
   case 'deepgram-flux':        return new DeepgramFluxBrain(deps);
   case 'amazon-sonic':         return new AmazonSonicBrain(deps);
+  case 'openrouter-audio':     return new OpenRouterAudioBrain(deps);
   case 'pipeline':             return new PipelineBrain(deps);
   default: { const never: never = config.brain; throw new Error(`Unsupported live brain: ${never}`); }
 }
@@ -142,7 +143,7 @@ switch (config.brain) {
 // premium/electron/liveBrain/types.ts  (normative shape; names may be refined in Phase 2,
 // but any change must be reflected here)
 
-export type LiveBrainId = 'gemini-live' | 'openai-realtime' | 'elevenlabs-realtime' | 'deepgram-voice-agent' | 'deepgram-flux' | 'amazon-sonic' | 'pipeline';
+export type LiveBrainId = 'gemini-live' | 'openai-realtime' | 'elevenlabs-realtime' | 'deepgram-voice-agent' | 'deepgram-flux' | 'amazon-sonic' | 'openrouter-audio' | 'pipeline';
 
 export interface LiveBrainStartContext {
   sessionId: string;              // one per meeting; reset on new meeting
@@ -278,7 +279,7 @@ Transport: WebSocket to the Gemini Live API (`BidiGenerateContent`). Key from th
 
 The user approved a direct OpenRouter provider with per-turn audio on 2026-11-29. The Electron main process uses the shared interviewer PCM feed on Windows and macOS. It collects speech locally, ends a turn after 850 ms of silence, and caps each request at 45 seconds of audio. The request sends 16 kHz mono WAV audio to OpenRouter Chat Completions. The model transcribes the turn and streams the candidate's text reply. The existing overlay, interruption handling, and fallback process consume those events.
 
-Settings use the existing Live Brain provider card, support a dedicated encrypted key or reuse of the AI Providers key, and list OpenRouter synchronous models with audio input and text output. The default is Qwen3.8 Omni Flash. Test Connection sends synthetic silence to the selected model and checks for a streamed text reply. On 2026-11-29 the user approved OpenRouter Audio as an automatic fallback, superseding the earlier explicit-only decision. It is the last realtime fallback before the existing pipeline, because each turn waits for a full HTTP reply. At start it checks the key and balance with `GET /api/v1/key`, so a bad key or empty balance fails over before the first question; an unreachable check does not block. While OpenRouter is active the supervisor keeps the current unanswered turn's audio (up to 10 s) and replays it to the next provider if OpenRouter fails. Network, rate-limit and format errors retry once before any answer text is shown. While an answer is in flight, under 0.6 s of interviewer speech does not cancel it.
+Settings use the existing Live Brain provider card, support a dedicated encrypted key or reuse of the AI Providers key, and list OpenRouter synchronous models with audio input and text output. The default is Qwen3.8 Omni Flash. Test Connection sends synthetic silence to the selected model and checks for a streamed text reply. On 2026-11-29 the user approved OpenRouter Audio as an automatic fallback, superseding the earlier explicit-only decision. It is the last realtime fallback before the existing pipeline, because each turn waits for a full HTTP reply. At start it checks the key and balance with `GET /api/v1/key`, so a bad key or empty balance fails over before the first question; an unreachable check does not block. While OpenRouter is active the supervisor records only the current turn, from OpenRouter's speech start (with 1 s of preroll) to its speech stop, up to 10 s. Silence while the request is in flight cannot evict the question. A new turn or barge-in replaces the buffer, and a completed or silent turn clears it. If OpenRouter fails, that turn is replayed to the next provider. The supervisor's 6 s no-response watchdog does not apply to OpenRouter; its own 12 s first-chunk and 25 s request timeouts fail the turn instead. A retried turn does not record the interviewer transcript twice. Network, rate-limit and format errors retry once before any answer text is shown. While an answer is in flight, under 0.6 s of interviewer speech does not cancel it.
 
 See [OpenRouter audio inputs](https://openrouter.ai/blog/announcements/audio-inputs-and-pdf-urls-for-apps/), [model catalogue](https://openrouter.ai/docs/api/api-reference/models/get-models), and [Qwen3.8 Omni Flash](https://openrouter.ai/qwen/qwen3.8-omni-flash).
 
