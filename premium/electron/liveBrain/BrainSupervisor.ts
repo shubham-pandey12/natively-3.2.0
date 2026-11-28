@@ -251,6 +251,10 @@ export class BrainSupervisor<Timer> {
         const lease = this.active;
         if (!lease?.ready || lease.brain.id === 'pipeline') return;
         this.speaking = false;
+        // Flux decides turn ends from the speech itself. A capture VAD stop on
+        // noise or filler gets no Flux turn, so it must not count as a missed
+        // response; only Flux's own speech stop arms the watchdog.
+        if (source === 'capture' && lease.brain.id === 'deepgram-flux') return;
         if (this.responseTimeout !== undefined || (this.latestSpeechStop !== undefined && at - this.latestSpeechStop < 1_500)) return;
         this.latestSpeechStop = at;
         this.responseTimeoutSource = source;

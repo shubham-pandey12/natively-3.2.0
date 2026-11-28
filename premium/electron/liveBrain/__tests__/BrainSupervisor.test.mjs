@@ -535,3 +535,53 @@ test('D21 pipeline reuses a slot only after a streaming correction', async () =>
     assert.deepEqual(replacements, [[2, 1, 'Design a store.', 'Use MongoDB.']]);
     await brain.stop();
 });
+
+test('Flux: capture VAD stops on noise never arm the no-response watchdog', async () => {
+    const h = rig('deepgram-flux', 0, ['deepgram-flux', 'gemini-live']);
+    h.supervisor.start();
+    await flush();
+    for (let i = 0; i < 4; i++) {
+        h.supervisor.noteSpeechStop(h.clock.now(), 'capture');
+        h.clock.advance(7_000);
+    }
+    assert.equal(h.supervisor.current?.id, 'deepgram-flux');
+    assert.deepEqual(h.switches.map(s => s.to), ['deepgram-flux']);
+});
+
+test('Flux: two of its own speech stops without a turn still fail over', async () => {
+    const h = rig('deepgram-flux', 0, ['deepgram-flux', 'gemini-live']);
+    h.supervisor.start();
+    await flush();
+    const flux = h.realtime[0];
+    flux.emit({ type: 'interviewer_speech_stopped', at: h.clock.now() });
+    h.clock.advance(7_000);
+    flux.emit({ type: 'interviewer_speech_stopped', at: h.clock.now() });
+    h.clock.advance(7_000);
+    assert.deepEqual(h.switches.at(-1), { from: 'deepgram-flux', to: 'gemini-live', reason: 'response_timeout', elapsedMs: 0 });
+});
+
+test('Flux: a decision after its own speech stop clears the watchdog', async () => {
+    const h = rig('deepgram-flux', 0, ['deepgram-flux', 'gemini-live']);
+    h.supervisor.start();
+    await flush();
+    const flux = h.realtime[0];
+    for (let i = 0; i < 3; i++) {
+        flux.emit({ type: 'interviewer_speech_stopped', at: h.clock.now() });
+        h.clock.advance(1_000);
+        flux.emit({ type: 'decision', decisionId: `d${i}`, action: 'answer', question: 'Why Redis?', at: h.clock.now() });
+        h.clock.advance(7_000);
+    }
+    assert.equal(h.supervisor.current?.id, 'deepgram-flux');
+});
+
+test('Non-Flux providers keep the capture-stop watchdog', async () => {
+    const h = rig('gemini-live', 0, ['gemini-live', 'openai-realtime']);
+    h.supervisor.start();
+    await flush();
+    h.supervisor.noteSpeechStop(h.clock.now(), 'capture');
+    h.clock.advance(7_000);
+    h.supervisor.noteSpeechStop(h.clock.now(), 'capture');
+    h.clock.advance(7_000);
+    assert.equal(h.switches.at(-1).from, 'gemini-live');
+    assert.equal(h.switches.at(-1).reason, 'response_timeout');
+});

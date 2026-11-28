@@ -1255,3 +1255,10 @@ Windows validation passed the Electron build and type checks, 257 Live Brain, 20
 - Shared Electron orchestration was reviewed against the Windows WASAPI and macOS Core Audio/ScreenCaptureKit capture paths. Both feed the same meeting capture-stop and audio entry points.
 - Requires physical Windows verification. Requires physical macOS verification.
 - Validation on Windows: npm run test:live-brain exited 0 (Electron build 10,323 ms, 300 passed, 0 failed, 0 skipped). npm run typecheck:electron, npm run typecheck:premium, npm run typecheck:ts7, and git diff --check all exited 0.
+
+### Flux dropped by capture-VAD watchdog (2026-11-29)
+
+- Cause, confirmed with the new diagnostics (dev log, meetings at 18:13 and 18:22 UTC on 2026-11-28): Flux connected and stayed healthy but reported no turns. The system-audio VAD fired on noise (Groq returned 3 to 10 character hallucinations), each stop armed the 6 s no-response watchdog with `source: capture`, and two misses failed Flux with `response_timeout`. The fallback chain then failed (Gemini by the same watchdog, ElevenLabs and Deepgram Voice Agent `protocol`, OpenAI `unsupported`, Sonic `auth`) and the pipeline answered.
+- Fix (user approved 2026-11-29): `BrainSupervisor.noteSpeechStop` no longer arms the watchdog from capture stops while Flux is active. Flux's own `interviewer_speech_stopped` still arms it, so a Flux that hears speech and never finishes a turn still fails over. Other providers keep the capture-stop watchdog unchanged.
+- Tests: 4 BrainSupervisor cases (Flux ignores capture stops, Flux own-stop failover, decision clears, non-Flux unchanged). npm run test:live-brain passed 304 of 304; typecheck:electron, typecheck:premium and git diff --check passed. Build validated on Windows. Requires physical Windows verification. Requires physical macOS verification.
+- Follow-up not done: Gemini was dropped the same way after a filler; the other fallback providers are misconfigured in this setup.
