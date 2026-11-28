@@ -239,7 +239,7 @@ for (const code of ['auth', 'quota']) {
         gemini.emit({ type: 'response_delta', responseId: 'gemini:1', text: 'Start with' });
         gemini.emit({ type: 'error', code, fatal: true });
         assert.equal(h.supervisor.current.id, 'pipeline');
-        assert.deepEqual(h.attempted, ['gemini-live', 'elevenlabs-realtime', 'deepgram-flux', 'deepgram-voice-agent', 'openai-realtime', 'amazon-sonic', 'pipeline']);
+        assert.deepEqual(h.attempted, ['gemini-live', 'elevenlabs-realtime', 'deepgram-flux', 'deepgram-voice-agent', 'openai-realtime', 'amazon-sonic', 'openrouter-audio', 'pipeline']);
         assert.match(h.supervisor.pipelineContext, /must be email only/);
         assert.match(h.supervisor.pipelineContext, /durable queue/);
         gemini.emit({ type: 'response_delta', responseId: 'gemini:1', text: 'stale' });
@@ -292,7 +292,7 @@ test('the selected realtime provider comes first, followed by Gemini, remaining 
         brain.emit({ type: 'error', code: 'quota', fatal: true });
     }
     assert.equal(h.supervisor.current.id, 'pipeline');
-    assert.deepEqual(h.attempted, ['elevenlabs-realtime', 'gemini-live', 'deepgram-flux', 'deepgram-voice-agent', 'openai-realtime', 'amazon-sonic', 'pipeline']);
+    assert.deepEqual(h.attempted, ['elevenlabs-realtime', 'gemini-live', 'deepgram-flux', 'deepgram-voice-agent', 'openai-realtime', 'amazon-sonic', 'openrouter-audio', 'pipeline']);
     h.supervisor.stop();
 });
 
@@ -584,4 +584,65 @@ test('Non-Flux providers keep the capture-stop watchdog', async () => {
     h.clock.advance(7_000);
     assert.equal(h.switches.at(-1).from, 'gemini-live');
     assert.equal(h.switches.at(-1).reason, 'response_timeout');
+});
+
+test('OpenRouter is the last realtime fallback before the pipeline', async () => {
+    const h = rig('gemini-live', 0, ['gemini-live', 'openrouter-audio']);
+    h.supervisor.start();
+    await flush();
+    h.supervisor.current.emit({ type: 'error', code: 'network', fatal: true });
+    await flush();
+    assert.equal(h.supervisor.current.id, 'openrouter-audio');
+    assert.deepEqual(h.attempted, ['gemini-live', 'elevenlabs-realtime', 'deepgram-flux', 'deepgram-voice-agent', 'openai-realtime', 'amazon-sonic', 'openrouter-audio']);
+    h.supervisor.current.emit({ type: 'error', code: 'quota', fatal: true });
+    await flush();
+    assert.equal(h.supervisor.current.id, 'pipeline');
+    h.supervisor.stop();
+});
+
+test('A failing realtime provider hands its buffered audio to OpenRouter', async () => {
+    const h = rig('gemini-live', 0, ['gemini-live', 'openrouter-audio']);
+    h.supervisor.start();
+    await flush();
+    const gemini = h.supervisor.current;
+    gemini.emit({ type: 'error', code: 'network', fatal: true });
+    h.supervisor.pushAudio(new Int16Array([42]));
+    await flush();
+    const openrouter = h.supervisor.current;
+    assert.equal(openrouter.id, 'openrouter-audio');
+    assert.deepEqual(openrouter.audio.map(chunk => [...chunk.pcm]), [[42]]);
+    h.supervisor.stop();
+});
+
+test('OpenRouter failing after a question replays that question to the next provider', async () => {
+    const h = rig('openrouter-audio', 0, ['openrouter-audio', 'gemini-live']);
+    h.supervisor.start();
+    await flush();
+    const openrouter = h.supervisor.current;
+    assert.equal(openrouter.id, 'openrouter-audio');
+    h.supervisor.pushAudio(new Int16Array([1]));
+    openrouter.emit({ type: 'response_started', responseId: 'r1', at: h.clock.now() });
+    openrouter.emit({ type: 'response_done', responseId: 'r1', status: 'completed', finalText: 'First answer.' });
+    h.supervisor.pushAudio(new Int16Array([7]));
+    h.supervisor.pushAudio(new Int16Array([8]));
+    openrouter.emit({ type: 'response_started', responseId: 'r2', at: h.clock.now() });
+    openrouter.emit({ type: 'error', code: 'network', fatal: true });
+    await flush();
+    const gemini = h.supervisor.current;
+    assert.equal(gemini.id, 'gemini-live');
+    assert.deepEqual(gemini.audio.map(chunk => [...chunk.pcm]), [[7], [8]], 'only the unanswered question is replayed');
+    h.supervisor.stop();
+});
+
+test('OpenRouter drops buffered audio after a silent turn', async () => {
+    const h = rig('openrouter-audio', 0, ['openrouter-audio', 'gemini-live']);
+    h.supervisor.start();
+    await flush();
+    const openrouter = h.supervisor.current;
+    h.supervisor.pushAudio(new Int16Array([5]));
+    openrouter.emit({ type: 'response_silent' });
+    openrouter.emit({ type: 'error', code: 'network', fatal: true });
+    await flush();
+    assert.deepEqual(h.supervisor.current.audio, []);
+    h.supervisor.stop();
 });

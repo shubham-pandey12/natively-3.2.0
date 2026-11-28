@@ -13,8 +13,10 @@ function completion(...parts) {
     return new Response(events.map(event => `data: ${JSON.stringify(event)}\n\n`).join('') + 'data: [DONE]\n\n');
 }
 
-async function start(t, fetch) {
-    t.mock.method(globalThis, 'fetch', fetch);
+const keyOk = () => Response.json({ data: { limit_remaining: null } });
+
+async function start(t, fetch, keyCheck = keyOk) {
+    t.mock.method(globalThis, 'fetch', async (url, init) => String(url).endsWith('/api/v1/key') ? keyCheck(init) : fetch(url, init));
     const brain = new OpenRouterAudioBrain({ apiKey: key, model });
     t.after(() => brain.stop());
     const events = [];
@@ -95,7 +97,7 @@ test('OpenRouter aborts an in-flight turn on interruption and reports auth error
     await requested;
     assert.equal(requestSignal.aborted, false);
     const failed = waitFor('error');
-    brain.pushInterviewerAudio(new Int16Array(3_200).fill(600), 16_000);
+    brain.pushInterviewerAudio(new Int16Array(11_200).fill(600), 16_000); // 0.7 s: a real interruption
     assert.equal(requestSignal.aborted, true);
     assert.deepEqual(await failed, { type: 'error', code: 'auth', fatal: true });
     assert.equal(events.some(event => event.type === 'response_delta'), false);
@@ -112,4 +114,51 @@ test('OpenRouter Test Connection verifies a text reply to audio and reports insu
     assert.equal((await testOpenRouterAudio({ apiKey: key, model })).success, true);
     status = 402;
     assert.equal((await testOpenRouterAudio({ apiKey: key, model })).error, 'quota');
+});
+
+test('OpenRouter checks the key before ready and fails over on a bad key or empty balance', async t => {
+    for (const [keyCheck, code] of [
+        [() => new Response('{}', { status: 401 }), 'auth'],
+        [() => Response.json({ data: { limit_remaining: 0 } }), 'quota'],
+    ]) {
+        const { events } = await start(t, async () => assert.fail('no turn request'), keyCheck);
+        assert.equal(events.some(event => event.type === 'status'), false);
+        assert.deepEqual(events.at(-1), { type: 'error', code, fatal: true });
+    }
+    const unreachable = await start(t, async () => assert.fail('no turn request'), async () => { throw new TypeError('offline'); });
+    assert.deepEqual(unreachable.events, [{ type: 'status', status: 'ready' }], 'an unreachable check does not block the meeting');
+});
+
+test('OpenRouter retries one format slip before any answer text, then fails on the second', { timeout: 5_000 }, async t => {
+    let calls = 0;
+    const { brain, events, waitFor } = await start(t, async () => {
+        calls++;
+        return calls === 1 || calls >= 3 ? completion('Sure! Here is my answer.\nIt works.') : completion('Transcript: Why?\nBecause.');
+    });
+    const done = waitFor('response_done');
+    brain.pushInterviewerAudio(new Int16Array(3_200).fill(600), 16_000);
+    assert.equal((await done).status, 'completed');
+    assert.equal(calls, 2);
+    assert.equal(events.filter(event => event.type === 'response_delta').map(event => event.text).join(''), 'Because.');
+    const failed = waitFor('error');
+    brain.pushInterviewerAudio(new Int16Array(3_200).fill(600), 16_000);
+    assert.deepEqual(await failed, { type: 'error', code: 'protocol', fatal: true });
+    assert.equal(calls, 4, 'one retry per turn');
+});
+
+test('OpenRouter keeps an in-flight answer through a short backchannel', { timeout: 5_000 }, async t => {
+    let requestSignal;
+    let requested;
+    const firstRequest = new Promise(resolve => { requested = resolve; });
+    const { brain } = await start(t, async (_url, init) => {
+        requestSignal = init.signal;
+        requested();
+        return new Promise(() => {});
+    });
+    brain.pushInterviewerAudio(new Int16Array(3_200).fill(600), 16_000);
+    await firstRequest;
+    brain.pushInterviewerAudio(new Int16Array(4_800).fill(600), 16_000); // 0.3 s "mm-hmm"
+    assert.equal(requestSignal.aborted, false);
+    brain.pushInterviewerAudio(new Int16Array(6_400).fill(600), 16_000); // keeps talking past 0.6 s
+    assert.equal(requestSignal.aborted, true);
 });

@@ -13,6 +13,8 @@ const FALLBACK_ORDER: readonly LiveBrainId[] = [
     'deepgram-voice-agent',
     'openai-realtime',
     'amazon-sonic',
+    // Per-turn HTTP, so slowest to answer: the last realtime option before the pipeline.
+    'openrouter-audio',
 ];
 const ROLLOVER_MS = {
     'gemini-live': 13.5 * 60_000,
@@ -174,7 +176,7 @@ export class BrainSupervisor<Timer> {
     start(): void {
         if (!this.stopped) return;
         const preferred = this.options.preferred;
-        if (preferred !== 'pipeline' && preferred !== 'openrouter-audio' && !FALLBACK_ORDER.includes(preferred)) {
+        if (preferred !== 'pipeline' && !FALLBACK_ORDER.includes(preferred)) {
             throw new Error(`Unsupported live brain: ${String(preferred)}`);
         }
         this.stopped = false;
@@ -228,7 +230,9 @@ export class BrainSupervisor<Timer> {
 
     pushAudio(pcm: Int16Array): void {
         if (this.stopped || this.current?.id === 'pipeline' || !pcm.length) return;
-        if (!this.active?.ready || this.standby) {
+        // OpenRouter answers a turn only after it ends, so it fails after the
+        // question. Keep that turn's audio so the next provider can answer it.
+        if (!this.active?.ready || this.standby || this.active.brain.id === 'openrouter-audio') {
             const chunk = new Int16Array(pcm.subarray(Math.max(0, pcm.length - MAX_AUDIO_SAMPLES)));
             this.audio.push(chunk);
             this.audioSamples += chunk.length;
@@ -393,14 +397,19 @@ export class BrainSupervisor<Timer> {
             this.missed = 0;
             this.speaking = false;
             this.response = { id: event.responseId, text: '' };
-            this.clearAudio(); // The current provider owns this question.
+            // The current provider owns this question. OpenRouter keeps it until
+            // the answer completes, so a failure mid-answer can replay it.
+            if (lease.brain.id !== 'openrouter-audio') this.clearAudio();
         }
         if (event.type === 'response_delta' && this.response?.id === event.responseId) {
             this.response.text += event.text.slice(0, MAX_RESPONSE_CHARS - this.response.text.length);
         }
         let rawResponse: string | undefined;
         if (event.type === 'response_done' && this.response?.id === event.responseId) {
-            if (event.status === 'completed') rawResponse = event.finalText ?? this.response.text;
+            if (event.status === 'completed') {
+                rawResponse = event.finalText ?? this.response.text;
+                if (lease.brain.id === 'openrouter-audio') this.clearAudio();
+            }
             else if (event.status === 'cancelled') {
                 rawResponse = this.response.text;
                 if (lease.brain.id !== 'pipeline' && !this.speaking
@@ -415,6 +424,7 @@ export class BrainSupervisor<Timer> {
             this.response = undefined;
         }
         if (event.type === 'response_silent') {
+            if (lease.brain.id === 'openrouter-audio') this.clearAudio();
             this.clearBargeInGrace();
             this.clearResponseTimeout();
             this.missed = 0;

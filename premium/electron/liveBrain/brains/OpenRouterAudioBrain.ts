@@ -9,6 +9,10 @@ const SAMPLE_RATE = 16_000;
 const END_SILENCE_MS = 850;
 const MAX_TURN_SAMPLES = SAMPLE_RATE * 45;
 const MIN_SPEECH_SAMPLES = SAMPLE_RATE * 0.12;
+// While an answer is in flight, a backchannel ("mm-hmm") must not cancel it.
+const BARGE_IN_SPEECH_SAMPLES = SAMPLE_RATE * 0.6;
+const KEY_CHECK_MS = 5_000;
+const RETRYABLE = new Set<LiveBrainErrorCode>(['network', 'rate_limited', 'protocol']);
 const TRANSCRIPT_LIMIT = 4_000;
 const PROTOCOL = 'For the supplied interviewer audio, put "Transcript: " followed by the verbatim spoken words on one line. '
     + 'On the next line write the live interview reply. If the audio has no usable words, put "Transcript:" on its own line. '
@@ -88,6 +92,7 @@ export class OpenRouterAudioBrain implements LiveBrain {
     readonly id = 'openrouter-audio' as const;
     private readonly client: OpenAI;
     private readonly model: string;
+    private readonly apiKey: string;
     private readonly listeners = new Set<(event: LiveBrainEvent) => void>();
     private context?: LiveBrainStartContext;
     private history: ChatCompletionMessageParam[] = [];
@@ -102,6 +107,7 @@ export class OpenRouterAudioBrain implements LiveBrain {
     private readonly handleAbort = () => { void this.stop(); };
 
     constructor(options: Options) {
+        this.apiKey = options.apiKey;
         this.client = makeClient(options.apiKey);
         this.model = options.model || DEFAULT_OPENROUTER_AUDIO_MODEL;
     }
@@ -110,7 +116,34 @@ export class OpenRouterAudioBrain implements LiveBrain {
         if (context.signal.aborted) return;
         this.context = context;
         context.signal.addEventListener('abort', this.handleAbort, { once: true });
+        // Chat Completions has no session to open, so check the key before the
+        // first question: a bad key or empty balance fails over while the
+        // supervisor still buffers audio, instead of losing the first question.
+        const code = await this.checkKey(context.signal);
+        if (this.context !== context) return;
+        if (code) {
+            this.emit({ type: 'error', code, fatal: true });
+            return;
+        }
         this.emit({ type: 'status', status: 'ready' });
+    }
+
+    private async checkKey(signal: AbortSignal): Promise<LiveBrainErrorCode | undefined> {
+        try {
+            const response = await fetch('https://openrouter.ai/api/v1/key', {
+                headers: { Authorization: `Bearer ${this.apiKey}` },
+                signal: AbortSignal.any([signal, AbortSignal.timeout(KEY_CHECK_MS)]),
+            });
+            if (response.status === 401 || response.status === 403) return 'auth';
+            if (response.status === 402) return 'quota';
+            if (!response.ok) return undefined;
+            const body = await response.json() as { data?: { limit_remaining?: number | null } };
+            const remaining = body.data?.limit_remaining;
+            return typeof remaining === 'number' && remaining <= 0 ? 'quota' : undefined;
+        } catch {
+            // Unreachable check endpoint: the first turn reports the real error.
+            return undefined;
+        }
     }
 
     onEvent(listener: (event: LiveBrainEvent) => void): () => void {
@@ -131,7 +164,8 @@ export class OpenRouterAudioBrain implements LiveBrain {
         this.samples += Math.min(copy.length, remaining);
         if (voiced) {
             this.speechSamples += copy.length;
-            if (!this.speech && this.speechSamples >= MIN_SPEECH_SAMPLES) {
+            const threshold = this.request ? BARGE_IN_SPEECH_SAMPLES : MIN_SPEECH_SAMPLES;
+            if (!this.speech && this.speechSamples >= threshold) {
                 const at = Date.now();
                 this.speech = { id: `${this.context.responseNamespace ?? this.context.sessionId}:openrouter:${++this.sequence}`, at };
                 this.emit({ type: 'interviewer_speech_started', at, itemId: this.speech.id });
@@ -206,7 +240,9 @@ export class OpenRouterAudioBrain implements LiveBrain {
         void this.answer(pcm, context, speech);
     }
 
-    private async answer(pcm: Int16Array | undefined, context: LiveBrainStartContext, speech: { id: string; at: number }): Promise<void> {
+    private async answer(
+        pcm: Int16Array | undefined, context: LiveBrainStartContext, speech: { id: string; at: number }, retried = false,
+    ): Promise<void> {
         const request: NonNullable<typeof this.request> = { controller: new AbortController() };
         this.request = request;
         const timeout = setTimeout(() => request.controller.abort(), 25_000);
@@ -272,6 +308,17 @@ export class OpenRouterAudioBrain implements LiveBrain {
             if (this.request !== request) return;
             this.request = undefined;
             const code = request.controller.signal.aborted ? 'timeout' : errorCode(error);
+            // One retry for a blip or a format slip, only before any answer text
+            // reached the overlay, so the retry cannot duplicate it.
+            if (!retried && !request.responseId && RETRYABLE.has(code) && this.context === context) {
+                console.warn('[LiveBrain:openrouter] retrying turn', { code });
+                await new Promise(resolve => setTimeout(resolve, code === 'rate_limited' ? 1_000 : 250));
+                if (this.context === context && !this.request && !this.speech) {
+                    clearTimeout(timeout);
+                    return this.answer(pcm, context, speech, true);
+                }
+                return;
+            }
             this.emit({ type: 'error', code, fatal: true });
         } finally {
             clearTimeout(timeout);
