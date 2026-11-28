@@ -1,7 +1,7 @@
 import type { LiveBrainExplicitReasoningEffort, LiveBrainReasoningEffort } from './liveBrainReasoning';
 export * from './liveBrainReasoning';
 
-export type LiveBrainKeyProvider = 'gemini-live' | 'openai-realtime' | 'elevenlabs-realtime' | 'deepgram-voice-agent' | 'deepgram-flux';
+export type LiveBrainKeyProvider = 'gemini-live' | 'openai-realtime' | 'elevenlabs-realtime' | 'deepgram-voice-agent' | 'deepgram-flux' | 'openrouter-audio';
 export type LiveBrainProvider = LiveBrainKeyProvider | 'amazon-sonic' | 'pipeline';
 export type LiveBrainPromptVariant = 'full' | 'trimmed';
 export type DeepgramThinkMode = 'managed' | 'byo';
@@ -12,6 +12,23 @@ export const DEFAULT_ELEVENLABS_REALTIME_MODEL = 'eleven_realtime_v1_mini';
 export const DEFAULT_DEEPGRAM_VOICE_AGENT_THINK_PROVIDER: DeepgramManagedProvider = 'open_ai';
 export const DEFAULT_DEEPGRAM_VOICE_AGENT_THINK_MODEL = 'gpt-4o-mini';
 export const DEFAULT_DEEPGRAM_FLUX_MODEL = 'flux-general-multi';
+export const DEFAULT_OPENROUTER_AUDIO_MODEL = 'qwen/qwen3.8-omni-flash';
+/** OpenRouter models offered for Live Brain, in display order. OpenRouter has no
+ *  realtime API, so each turn waits for a full reply: only fast flash/omni models
+ *  that take audio and return text belong here. Pro/reasoning models, routers
+ *  (openrouter/auto), free/preview tiers and audio-output models are left out. */
+export const OPENROUTER_AUDIO_MODELS: readonly string[] = [
+    DEFAULT_OPENROUTER_AUDIO_MODEL,
+    'google/gemini-3.8-flash',
+    'google/gemini-3.7-flash',
+    'google/gemini-3.6-flash',
+    'google/gemini-3.5-flash',
+    'google/gemini-3.5-flash-lite',
+    'google/gemini-3.1-flash-lite',
+    'xiaomi/mimo-v2.6-flash',
+    'mistralai/voxtral-small-24b-2507',
+    'thinkingmachines/inkling-small',
+];
 export const DEFAULT_AMAZON_SONIC_MODEL = 'amazon.nova-2-5-sonic';
 export const AMAZON_SONIC_REGIONS = ['us-east-1', 'us-west-2', 'eu-north-1', 'ap-northeast-1'] as const;
 export const AMAZON_SONIC_MODELS = [

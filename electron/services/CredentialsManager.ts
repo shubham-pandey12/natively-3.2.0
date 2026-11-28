@@ -101,6 +101,7 @@ export type PreferredModelProvider = 'gemini' | 'groq' | 'openai' | 'claude' | '
 
 export interface StoredCredentials {
     geminiApiKey?: string;
+    liveBrainOpenrouterAudioKey?: string;
     liveBrainGeminiKey?: string;
     liveBrainOpenaiKey?: string;
     liveBrainElevenlabsKey?: string;
@@ -941,6 +942,14 @@ export class CredentialsManager {
         return this.storedOrEnv(this.credentials.geminiApiKey, 'GEMINI_API_KEY');
     }
 
+    public getLiveBrainOpenrouterAudioKey(): string | undefined {
+        return this.credentials.liveBrainOpenrouterAudioKey;
+    }
+
+    public setLiveBrainOpenrouterAudioKey(key: string): boolean {
+        return this.setLiveBrainKey('liveBrainOpenrouterAudioKey', key);
+    }
+
     public getLiveBrainGeminiKey(): string | undefined {
         return this.credentials.liveBrainGeminiKey;
     }
@@ -994,7 +1003,7 @@ export class CredentialsManager {
         return this.setLiveBrainKey('liveBrainDeepgramFluxKey', key);
     }
 
-    private setLiveBrainKey(field: 'liveBrainGeminiKey' | 'liveBrainOpenaiKey' | 'liveBrainElevenlabsKey' | 'liveBrainDeepgramKey' | 'liveBrainDeepgramFluxKey', key: string): boolean {
+    private setLiveBrainKey(field: 'liveBrainOpenrouterAudioKey' | 'liveBrainGeminiKey' | 'liveBrainOpenaiKey' | 'liveBrainElevenlabsKey' | 'liveBrainDeepgramKey' | 'liveBrainDeepgramFluxKey', key: string): boolean {
         if (this.refuseWriteWhileDegraded('set Live Brain key')) return false;
         const previous = this.credentials[field];
         this.credentials[field] = key.trim() || undefined;

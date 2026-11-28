@@ -99,7 +99,7 @@ export function buildProviderInstructions(
 ): string {
     if (id === 'deepgram-flux') return '';
     if (id === 'pipeline') return `${buildAnswerInstructions(ctx, variant, 'spoken')}\n\n${FILLER_TURN_RULE}`;
-    return buildLiveCandidateInstructions(ctx, id === 'openai-realtime' ? 'text' : 'spoken', {
+    return buildLiveCandidateInstructions(ctx, id === 'openai-realtime' || id === 'openrouter-audio' ? 'text' : 'spoken', {
         elevenLabs: id === 'elevenlabs-realtime',
         managedDeepgram: id === 'deepgram-voice-agent' && deepgramThinkMode !== 'byo',
     });

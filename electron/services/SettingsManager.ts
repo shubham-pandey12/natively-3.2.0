@@ -57,6 +57,8 @@ export interface AppSettings {
     autoAnswerEnabled?: boolean;
     liveBrainEnabled?: boolean;
     liveBrainProvider?: import('../../src/types/liveBrainSettings').LiveBrainProvider;
+    liveBrainOpenrouterAudioModel?: string;
+    liveBrainReuseOpenrouterAudioKey?: boolean;
     liveBrainGeminiModel?: string;
     liveBrainOpenaiModel?: string;
     liveBrainElevenlabsModel?: string;

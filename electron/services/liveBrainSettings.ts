@@ -15,6 +15,8 @@ import {
     DEFAULT_ELEVENLABS_REALTIME_MODEL,
     DEFAULT_GEMINI_LIVE_MODEL,
     DEFAULT_OPENAI_REALTIME_MODEL,
+    DEFAULT_OPENROUTER_AUDIO_MODEL,
+    OPENROUTER_AUDIO_MODELS,
     getSupportedLiveBrainReasoningEfforts,
     isValidLiveBrainReasoningEffort,
     resolveEffectiveLiveBrainReasoningEffort,
@@ -40,7 +42,7 @@ const settingsUnavailable = 'Settings store is unavailable; the change was not s
 type CredentialsReader = Pick<
     CredentialsManager,
     'getLiveBrainGeminiKey' | 'getLiveBrainOpenaiKey' | 'getLiveBrainElevenlabsKey' | 'getLiveBrainDeepgramKey' | 'getLiveBrainDeepgramFluxKey' | 'getAllCredentials' | 'getElevenLabsApiKey' | 'getDeepgramApiKey' | 'getLiveBrainDeepgramEndpoint' | 'getAllCustomProviders'
-> & Partial<Pick<CredentialsManager, 'getCodexOAuthTokens' | 'getAntigravityOAuthTokens'>>;
+> & Partial<Pick<CredentialsManager, 'getCodexOAuthTokens' | 'getAntigravityOAuthTokens' | 'getLiveBrainOpenrouterAudioKey'>>;
 
 export interface FluxLlmHelper {
     getCurrentProvider(): string;
@@ -128,13 +130,23 @@ const PROVIDERS: Record<LiveBrainKeyProvider, {
     /** A local shape check before any provider handshake. */
     keyPattern: RegExp;
     envNames: string[];
-    modelSetting?: 'liveBrainGeminiModel' | 'liveBrainOpenaiModel' | 'liveBrainElevenlabsModel' | 'liveBrainDeepgramManagedModel';
-    reuseSetting: 'liveBrainReuseGeminiKey' | 'liveBrainReuseOpenaiKey' | 'liveBrainReuseElevenlabsKey' | 'liveBrainReuseDeepgramKey' | 'liveBrainReuseDeepgramFluxKey';
+    modelSetting?: 'liveBrainOpenrouterAudioModel' | 'liveBrainGeminiModel' | 'liveBrainOpenaiModel' | 'liveBrainElevenlabsModel' | 'liveBrainDeepgramManagedModel';
+    reuseSetting: 'liveBrainReuseOpenrouterAudioKey' | 'liveBrainReuseGeminiKey' | 'liveBrainReuseOpenaiKey' | 'liveBrainReuseElevenlabsKey' | 'liveBrainReuseDeepgramKey' | 'liveBrainReuseDeepgramFluxKey';
     dedicatedKey(credentials: CredentialsReader): string | undefined;
     /** The vendor key the user already stored elsewhere in Natively. */
     existingKey(credentials: CredentialsReader): string | undefined;
     setKey(credentials: CredentialsManager, key: string): boolean;
 }> = {
+    'openrouter-audio': {
+        vendor: 'OpenRouter',
+        keyPattern: /^sk-or-[A-Za-z0-9_-]{16,}$/,
+        envNames: ['OPENROUTER_API_KEY'],
+        modelSetting: 'liveBrainOpenrouterAudioModel',
+        reuseSetting: 'liveBrainReuseOpenrouterAudioKey',
+        dedicatedKey: c => c.getLiveBrainOpenrouterAudioKey?.(),
+        existingKey: c => c.getAllCredentials().openrouterApiKey,
+        setKey: (c, key) => c.setLiveBrainOpenrouterAudioKey(key),
+    },
     'gemini-live': {
         vendor: 'Gemini',
         // Deliberately loose. Classic AI Studio keys are `AIza` + 35 chars, but a
@@ -611,6 +623,7 @@ function inspectConfig(settings: SettingsManager, credentials: CredentialsReader
 
     const spec = PROVIDERS[provider];
     let model = (spec.modelSetting ? settings.get(spec.modelSetting) : undefined) ?? '';
+    if (provider === 'openrouter-audio' && !model) model = DEFAULT_OPENROUTER_AUDIO_MODEL;
     const staticModels = staticRealtimeModels(provider);
     if (staticModels && !staticModels.some(entry => entry.id === model)) {
         model = provider === 'openai-realtime' ? DEFAULT_OPENAI_REALTIME_MODEL : DEFAULT_ELEVENLABS_REALTIME_MODEL;
@@ -864,7 +877,7 @@ export function registerLiveBrainSettingsIpc(
                                 return { success: false, error: 'Select a supported model.' };
                             }
                             const model = options.model.trim();
-                            if (!model || model.length > 200) {
+                            if (!model || model.length > 200 || (options.provider === 'openrouter-audio' && model.endsWith(':batch'))) {
                                 return { success: false, error: 'Select a supported model.' };
                             }
                             const staticModels = staticRealtimeModels(options.provider);
@@ -1035,7 +1048,8 @@ export function registerLiveBrainSettingsIpc(
                 if (!hasKey) return { success: false, error: 'no_key', message: 'Add an API key first.' };
                 if (!usableKey) return { success: false, error: 'invalid_key', message: "The API key doesn't look valid." };
                 const premium = loadPremium();
-                const name = provider === 'gemini-live' ? 'Gemini Live'
+                const name = provider === 'openrouter-audio' ? 'OpenRouter Audio'
+                    : provider === 'gemini-live' ? 'Gemini Live'
                     : provider === 'deepgram-voice-agent' ? 'Deepgram Voice Agent'
                         : `${PROVIDERS[provider].vendor} Realtime`;
                 const result = await (premium?.testConnection({
@@ -1062,6 +1076,7 @@ export function registerLiveBrainSettingsIpc(
         try {
             const { config: { provider, deepgram }, usableKey } = inspect();
             if (provider === 'amazon-sonic') return { success: true, models: [...AMAZON_SONIC_MODELS] };
+            if (provider === 'openrouter-audio') return await listOpenRouterAudioModels();
             if (provider === 'openai-realtime') return { success: true, models: OPENAI_REALTIME_MODELS };
             if (provider === 'elevenlabs-realtime') return { success: true, models: ELEVENLABS_REALTIME_MODELS };
             if (provider === 'deepgram-voice-agent') {
@@ -1079,6 +1094,29 @@ export function registerLiveBrainSettingsIpc(
             return { success: false, models: [], error: 'Could not load the model list.' };
         }
     });
+}
+
+async function listOpenRouterAudioModels(): Promise<LiveBrainModelsResult> {
+    const fallback = [{ id: DEFAULT_OPENROUTER_AUDIO_MODEL, label: 'Qwen3.8 Omni Flash' }];
+    try {
+        const response = await fetch('https://openrouter.ai/api/v1/models?input_modalities=audio&output_modalities=text', {
+            signal: AbortSignal.timeout(8_000),
+        });
+        if (!response.ok) throw new Error('Catalogue unavailable');
+        const { data } = await response.json() as { data: Array<{
+            id: string; name: string; architecture?: { input_modalities?: string[]; output_modalities?: string[] };
+        }> };
+        // The catalogue only confirms which curated models are still served.
+        const live = new Map(data.filter(model => model.architecture?.input_modalities?.includes('audio')
+            && model.architecture?.output_modalities?.includes('text'))
+            .map(model => [model.id, model.name || model.id]));
+        const models = OPENROUTER_AUDIO_MODELS.filter(id => live.has(id))
+            .map(id => ({ id, label: live.get(id)! }));
+        if (!models.length) throw new Error('Empty audio catalogue');
+        return { success: true, models };
+    } catch {
+        return { success: false, models: fallback, error: 'Could not refresh the OpenRouter audio model list.' };
+    }
 }
 
 const KEY_SOURCE_LABEL: Record<NonNullable<LiveBrainConfig['keySource']>, string> = {

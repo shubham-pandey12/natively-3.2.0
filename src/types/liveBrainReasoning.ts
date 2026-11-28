@@ -125,6 +125,7 @@ export function getSupportedLiveBrainReasoningEfforts(params: {
             return getSupportedAiProviderReasoningEfforts(params.fluxAiProvider, params.fluxAiModel);
         case 'elevenlabs-realtime':
         case 'deepgram-voice-agent':
+        case 'openrouter-audio':
         case 'amazon-sonic':
         case 'pipeline':
             return [];

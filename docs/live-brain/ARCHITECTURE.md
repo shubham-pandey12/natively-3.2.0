@@ -274,6 +274,14 @@ Transport: WebSocket to the Gemini Live API (`BidiGenerateContent`). Key from th
 - **Candidate remarks & rollover:** Deepgram cannot inject silent user context mid-session (`InjectUserMessage` triggers a reply; `UpdatePrompt` replaces the prompt). Candidate remarks are stored in `InterviewNotebook` and replayed via `agent.context.messages` (`History` items) on reconnect/rollover. Every reconnect re-reads the notebook. On a standby handoff, bounded context that arrived after standby creation is applied via `UpdatePrompt`. Max session length is 2 hours; supervisor rolls over at ~110 min.
 - **Clarification timeout:** `requestClarificationAnswer()` sends `InjectUserMessage` with `CLARIFICATION_ASSUMPTION`.
 
+### OpenRouter Audio
+
+The user approved a direct OpenRouter provider with per-turn audio on 2026-11-29. The Electron main process uses the shared interviewer PCM feed on Windows and macOS. It collects speech locally, ends a turn after 850 ms of silence, and caps each request at 45 seconds of audio. The request sends 16 kHz mono WAV audio to OpenRouter Chat Completions. The model transcribes the turn and streams the candidate's text reply. The existing overlay, interruption handling, and fallback process consume those events.
+
+Settings use the existing Live Brain provider card, support a dedicated encrypted key or reuse of the AI Providers key, and list OpenRouter synchronous models with audio input and text output. The default is Qwen3.8 Omni Flash. Test Connection sends synthetic silence to the selected model and checks for a streamed text reply. OpenRouter Audio is available when explicitly selected and does not receive audio as another provider's automatic fallback.
+
+See [OpenRouter audio inputs](https://openrouter.ai/blog/announcements/audio-inputs-and-pdf-urls-for-apps/), [model catalogue](https://openrouter.ai/docs/api/api-reference/models/get-models), and [Qwen3.8 Omni Flash](https://openrouter.ai/qwen/qwen3.8-omni-flash).
+
 ### 4.7 DeepgramFluxBrain (optional, Deepgram STT + My AI Provider, D17)
 
 - **Standalone implementation** (`brains/DeepgramFluxBrain.ts`) — uses Deepgram Flux `/v2/listen` for listening + turn detection and Natively's existing `AnswerWriter` (`IntelligenceEngine.runLiveBrainAnswer`) for streaming answers.
@@ -502,7 +510,7 @@ Validation of the `set` payload in main: boolean only; reject anything else.
 
 | Field | Values | Notes |
 |---|---|---|
-| Provider | **Gemini Live** (default) · **OpenAI Realtime** · **ElevenLabs Realtime** (D13) · **Deepgram Voice Agent** (D16) · **Deepgram Flux + My AI Provider** (D17) · **Existing pipeline (no extra key)** | Maps to `LiveBrainId` (`'elevenlabs-realtime'`, `'deepgram-voice-agent'`, `'deepgram-flux'` added). Exhaustive list; adding a provider later = add a `LiveBrain` + a row here. |
+| Provider | **Gemini Live** (default) · **OpenAI Realtime** · **ElevenLabs Realtime** (D13) · **Deepgram Voice Agent** (D16) · **Deepgram Flux + My AI Provider** (D17) · **Amazon Sonic** · **OpenRouter Audio** · **Existing pipeline (no extra key)** | Maps to `LiveBrainId` (`'elevenlabs-realtime'`, `'deepgram-voice-agent'`, `'deepgram-flux'` added). Exhaustive list; adding a provider later = add a `LiveBrain` + a row here. |
 | API key (per provider) | Google AI Studio key (Gemini Live) · OpenAI API key (OpenAI Realtime) · ElevenLabs API key (ElevenLabs Realtime) · Deepgram API key (Deepgram Voice Agent / Deepgram Flux) | Masked input, same as Speech Provider keys. Saved separately via `CredentialsManager` (`setLiveBrainElevenlabsKey`, `setLiveBrainDeepgramKey`, `setLiveBrainDeepgramFluxKey`). "Use my Deepgram key from Speech Provider" reuses the stored Deepgram Speech Provider key when enabled for either Deepgram mode. Dev builds may read `DEFAULT_DEEPGRAM_KEY` / `DEEPGRAM_API_KEY` from `.env`, same rules as the other env keys. |
 | "Use my AI Providers key" | checkbox, default **on** when an AI Providers key for that vendor already exists | If the Live Brain key is empty and this is on, use the existing Gemini/OpenAI/ElevenLabs/Deepgram key from Settings. No duplicate typing needed. |
 | Model / Route | text/select, default chosen in Phase 0 | `liveBrainGeminiModel`, `liveBrainOpenaiModel`, `liveBrainElevenlabsModel` (default `eleven_realtime_v1_mini`), Deepgram Voice Agent Think config (`liveBrainDeepgramThinkMode`, `liveBrainDeepgramManagedProvider`, `liveBrainDeepgramManagedModel`, `liveBrainDeepgramByoKeyProvider`, `liveBrainDeepgramByoCustomUrl`, `liveBrainDeepgramByoCustomHeader`), and Deepgram Flux read-only active AI Provider + model summary (`fluxAiRoute`) from AI Providers. |

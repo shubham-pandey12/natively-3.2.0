@@ -166,6 +166,50 @@ test('Live Brain settings persist and only the Gemini handshake receives the res
         });
         assert.deepEqual((await restarted.invoke('list-models')).models.map(model => model.id),
             ['amazon.nova-2-5-sonic', 'amazon.nova-2-sonic-v1:0']);
+        assert.equal(restarted.invoke('set-enabled', false).success, true);
+        assert.equal(restarted.invoke('set-provider', 'openrouter-audio').success, true);
+        assert.equal(restarted.invoke('set-enabled', true).error, 'live_brain_key_required');
+        const openRouterKey = 'sk-or-v1-' + 's'.repeat(40) + 'Mock';
+        assert.equal(restarted.invoke('get-config').model, 'qwen/qwen3.8-omni-flash');
+        assert.equal(restarted.invoke('set-key', { provider: 'openrouter-audio', apiKey: openRouterKey }).success, true);
+        const openRouter = fresh();
+        const openRouterConfig = openRouter.invoke('get-config');
+        assert.equal(openRouterConfig.keySource, 'dedicated');
+        assert.equal(openRouterConfig.hasKey, true);
+        assert.equal(JSON.stringify(openRouterConfig).includes(openRouterKey), false);
+        const previousFetch = globalThis.fetch;
+        try {
+            globalThis.fetch = async (url, init) => {
+                assert.match(String(url), /openrouter\.ai.*input_modalities=audio&output_modalities=text/);
+                assert.equal(init.headers, undefined);
+                const model = (id, input_modalities, output_modalities) => ({
+                    id, name: id, architecture: { input_modalities, output_modalities },
+                });
+                return Response.json({ data: [
+                    model('google/gemini-3.8-flash:batch', ['audio'], ['text']),
+                    model('openrouter/auto', ['audio'], ['text']),
+                    model('google/gemini-3.8-flash', ['audio'], ['text']),
+                    model('qwen/qwen3.8-omni-flash', ['audio'], ['text']),
+                    model('xiaomi/mimo-v2.6-flash', ['text'], ['text']),
+                    model('google/gemini-3.5-flash', ['audio'], ['audio']),
+                ] });
+            };
+            // Only curated models still in the catalogue, in curated order.
+            assert.deepEqual((await openRouter.invoke('list-models')).models.map(model => model.id),
+                ['qwen/qwen3.8-omni-flash', 'google/gemini-3.8-flash']);
+            globalThis.fetch = async () => new Response(null, { status: 503 });
+            const offline = await openRouter.invoke('list-models');
+            assert.equal(offline.success, false);
+            assert.equal(offline.models[0].id, 'qwen/qwen3.8-omni-flash');
+        } finally {
+            globalThis.fetch = previousFetch;
+        }
+        assert.equal(openRouter.invoke('set-options', { provider: 'openrouter-audio', model: 'test/audio-text:batch' }).success, false);
+        assert.equal(openRouter.invoke('set-options', { provider: 'openrouter-audio', model: 'test/audio-text' }).success, true);
+        assert.equal((await openRouter.invoke('test-connection')).success, true);
+        assert.deepEqual(openRouter.connections.at(-1), {
+            apiKey: openRouterKey, provider: 'openrouter-audio', model: 'test/audio-text',
+        });
     } finally {
         if (originalGeminiEnv === undefined) delete process.env.GEMINI_API_KEY;
         else process.env.GEMINI_API_KEY = originalGeminiEnv;

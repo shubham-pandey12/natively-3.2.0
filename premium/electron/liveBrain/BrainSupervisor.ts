@@ -174,7 +174,7 @@ export class BrainSupervisor<Timer> {
     start(): void {
         if (!this.stopped) return;
         const preferred = this.options.preferred;
-        if (preferred !== 'pipeline' && !FALLBACK_ORDER.includes(preferred)) {
+        if (preferred !== 'pipeline' && preferred !== 'openrouter-audio' && !FALLBACK_ORDER.includes(preferred)) {
             throw new Error(`Unsupported live brain: ${String(preferred)}`);
         }
         this.stopped = false;
@@ -254,7 +254,7 @@ export class BrainSupervisor<Timer> {
         // Flux decides turn ends from the speech itself. A capture VAD stop on
         // noise or filler gets no Flux turn, so it must not count as a missed
         // response; only Flux's own speech stop arms the watchdog.
-        if (source === 'capture' && lease.brain.id === 'deepgram-flux') return;
+        if (source === 'capture' && (lease.brain.id === 'deepgram-flux' || lease.brain.id === 'openrouter-audio')) return;
         if (this.responseTimeout !== undefined || (this.latestSpeechStop !== undefined && at - this.latestSpeechStop < 1_500)) return;
         this.latestSpeechStop = at;
         this.responseTimeoutSource = source;
@@ -479,7 +479,7 @@ export class BrainSupervisor<Timer> {
             if (candidate.at >= this.quoteAfter) lease.brain.addCandidateText(candidate.text, candidate.at);
         }
         if (this.rollover !== undefined) this.options.clock.clearTimeout(this.rollover);
-        if (id !== 'pipeline') this.rollover = this.options.clock.setTimeout(() => {
+        if (id !== 'pipeline' && id !== 'openrouter-audio') this.rollover = this.options.clock.setTimeout(() => {
             if (this.active !== lease || this.standby) return;
             this.rolloverAt = this.options.clock.now();
             if (lease.groundingKey !== this.options.groundingKey?.() || !lease.brain.requestSessionRollover?.(30_000)) this.prepareFresh(lease, 30_000, 'scheduled');

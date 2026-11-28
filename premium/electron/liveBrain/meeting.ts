@@ -16,6 +16,7 @@ import {
     DEFAULT_DEEPGRAM_VOICE_AGENT_THINK_MODEL,
     DEFAULT_ELEVENLABS_REALTIME_MODEL,
     DEFAULT_OPENAI_REALTIME_MODEL,
+    DEFAULT_OPENROUTER_AUDIO_MODEL,
     type FluxAiRouteTestStatus,
     type LiveBrainProvider,
     type LiveBrainSettingsResult,
@@ -25,6 +26,7 @@ import { AmazonSonicBrain, AmazonSonicError, type AmazonSonicOptions } from './b
 import { DeepgramFluxBrain, DeepgramFluxError } from './brains/DeepgramFluxBrain';
 import { DeepgramVoiceAgentBrain, DeepgramVoiceAgentError } from './brains/DeepgramVoiceAgentBrain';
 import { DEFAULT_GEMINI_LIVE_MODEL, GeminiLiveBrain, GeminiLiveError, type GeminiLiveOptions } from './brains/GeminiLiveBrain';
+import { testOpenRouterAudio } from './brains/OpenRouterAudioBrain';
 import { RealtimeBrainError } from './brains/RealtimeBrain';
 import { createLiveBrain } from './index';
 import { BrainSupervisor } from './BrainSupervisor';
@@ -45,6 +47,7 @@ const DEFAULT_MODELS: Record<LiveBrain['id'], string> = {
     'deepgram-voice-agent': DEFAULT_DEEPGRAM_VOICE_AGENT_THINK_MODEL,
     'deepgram-flux': DEFAULT_DEEPGRAM_FLUX_MODEL,
     'amazon-sonic': DEFAULT_AMAZON_SONIC_MODEL,
+    'openrouter-audio': DEFAULT_OPENROUTER_AUDIO_MODEL,
     pipeline: 'pipeline',
 };
 
@@ -885,6 +888,7 @@ export async function testConnection(
 ): Promise<LiveBrainSettingsResult> {
     const provider = options.provider ?? 'gemini-live';
     if (provider === 'amazon-sonic') return testSonicConnection(options);
+    if (provider === 'openrouter-audio') return testOpenRouterAudio(options);
     const config = { ...options, setupTimeoutMs: options.setupTimeoutMs ?? 5_000, backoffMs: [] };
     if (provider === 'deepgram-voice-agent') {
         return testDeepgramConnection(config);

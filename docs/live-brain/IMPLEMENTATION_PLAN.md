@@ -298,6 +298,10 @@ Implementation files, in task order:
 4. `premium/electron/liveBrain/brains/AmazonSonicBrain.ts`, `BrainSupervisor.ts`, and `meeting.ts`.
 5. `premium/electron/liveBrain/__tests__/Meeting.test.mjs`, `BrainSupervisor.test.mjs`, the provider socket tests in that directory, and the existing SessionTracker tests.
 
+## OpenRouter Audio addition (approved 2026-11-29)
+
+Add the explicitly selected OpenRouter Audio provider, using the native audio-input Chat Completions request for each detected turn. Reuse the Live Brain settings, capture, overlay, history, and fallback contracts. Validate the model catalogue, WAV request and streamed reply, cancellation, and connection test against controlled responses. Record live account and physical capture coverage in PROGRESS.md. Phase 10 live checks remain open.
+
 ## Baseline & Tuning Plan (Post-Phase 9)
 
 ### Baseline Phase 1 — Baseline Flux against GPT Realtime and Gemini Live  ✅ Done

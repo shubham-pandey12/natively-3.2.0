@@ -7,6 +7,8 @@ import { DeepgramVoiceAgentBrain, type DeepgramVoiceAgentOptions } from './brain
 import { DeepgramFluxBrain, type DeepgramFluxOptions } from './brains/DeepgramFluxBrain';
 import { AmazonSonicBrain, type AmazonSonicOptions } from './brains/AmazonSonicBrain';
 
+import { OpenRouterAudioBrain } from './brains/OpenRouterAudioBrain';
+
 export function createLiveBrain(
     id: LiveBrainId | 'gemini',
     deps: GeminiLiveOptions & DeepgramVoiceAgentOptions & DeepgramFluxOptions & AmazonSonicOptions & { cancelPipeline?: () => void },
@@ -23,6 +25,8 @@ export function createLiveBrain(
             return new DeepgramVoiceAgentBrain(deps);
         case 'deepgram-flux':
             return new DeepgramFluxBrain(deps);
+        case 'openrouter-audio':
+            return new OpenRouterAudioBrain(deps);
         case 'amazon-sonic':
             return new AmazonSonicBrain(deps);
         case 'pipeline':

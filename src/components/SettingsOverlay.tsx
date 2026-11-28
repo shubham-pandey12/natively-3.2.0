@@ -47,6 +47,7 @@ import {
     AMAZON_SONIC_MODELS,
     AMAZON_SONIC_REGIONS,
     DEFAULT_AMAZON_SONIC_MODEL,
+    DEFAULT_OPENROUTER_AUDIO_MODEL,
     DEFAULT_DEEPGRAM_FLUX_MODEL,
     DEFAULT_DEEPGRAM_VOICE_AGENT_THINK_MODEL,
     DEFAULT_ELEVENLABS_REALTIME_MODEL,
@@ -477,16 +478,18 @@ const LIVE_BRAIN_KEY_URLS: Record<LiveBrainKeyProvider, string> = {
     'elevenlabs-realtime': 'https://elevenlabs.io/app/settings/api-keys',
     'deepgram-voice-agent': 'https://console.deepgram.com',
     'deepgram-flux': 'https://console.deepgram.com',
+    'openrouter-audio': 'https://openrouter.ai/keys',
 };
 
 // Per-provider display details for the Live Brain key card.
 const LIVE_BRAIN_PROVIDER_UI: Record<LiveBrainKeyProvider, {
-    name: string; vendor: string; mark: 'google' | 'openai' | 'elevenlabs' | 'deepgram'; defaultModel: string; existingKeyPlace: string;
+    name: string; vendor: string; mark: 'google' | 'openai' | 'elevenlabs' | 'deepgram' | 'openrouter'; defaultModel: string; existingKeyPlace: string;
 }> = {
     'gemini-live': { name: 'Gemini Live', vendor: 'Gemini', mark: 'google', defaultModel: DEFAULT_GEMINI_LIVE_MODEL, existingKeyPlace: 'AI Providers' },
     'openai-realtime': { name: 'OpenAI Realtime', vendor: 'OpenAI', mark: 'openai', defaultModel: DEFAULT_OPENAI_REALTIME_MODEL, existingKeyPlace: 'AI Providers' },
     'elevenlabs-realtime': { name: 'ElevenLabs Realtime', vendor: 'ElevenLabs', mark: 'elevenlabs', defaultModel: DEFAULT_ELEVENLABS_REALTIME_MODEL, existingKeyPlace: 'Speech Provider' },
     'deepgram-voice-agent': { name: 'Deepgram Voice Agent', vendor: 'Deepgram', mark: 'deepgram', defaultModel: DEFAULT_DEEPGRAM_VOICE_AGENT_THINK_MODEL, existingKeyPlace: 'Speech Provider' },
+    'openrouter-audio': { name: 'OpenRouter Audio', vendor: 'OpenRouter', mark: 'openrouter', defaultModel: DEFAULT_OPENROUTER_AUDIO_MODEL, existingKeyPlace: 'AI Providers' },
     'deepgram-flux': { name: 'Deepgram Flux + My AI Provider', vendor: 'Deepgram', mark: 'deepgram', defaultModel: DEFAULT_DEEPGRAM_FLUX_MODEL, existingKeyPlace: 'Speech Provider' },
 };
 const DEEPGRAM_MANAGED_PROVIDER_LABELS: Record<DeepgramManagedProvider, string> = {
@@ -507,6 +510,7 @@ const LIVE_BRAIN_PRIVACY_PROVIDER: Record<Exclude<LiveBrainProvider, 'pipeline'>
     'deepgram-voice-agent': 'Deepgram Voice Agent',
     'deepgram-flux': 'Deepgram Flux',
     'amazon-sonic': 'Amazon Sonic',
+    'openrouter-audio': 'OpenRouter',
 };
 
 function liveBrainPrivacyNotice(provider: LiveBrainProvider | undefined, t: (text: string) => string): string {
@@ -718,7 +722,7 @@ const LiveBrainProviderSettings = () => {
     // The list belongs to the provider and the key in use; reload when either changes.
     useEffect(() => {
         setModels([]);
-        if (!isDeepgramByo && keyProvider && keyProvider !== 'deepgram-flux' && (config?.hasKey || keyProvider === 'deepgram-voice-agent')) void loadModels();
+        if (!isDeepgramByo && keyProvider && keyProvider !== 'deepgram-flux' && (config?.hasKey || keyProvider === 'deepgram-voice-agent' || keyProvider === 'openrouter-audio')) void loadModels();
         else setModelsLoading(false);
         return () => { ++modelsVersion.current; };
     }, [keyProvider, config?.hasKey, config?.keySource, config?.deepgram?.managedProvider, isDeepgramByo, loadModels]);
@@ -879,6 +883,7 @@ const LiveBrainProviderSettings = () => {
                                     { id: 'elevenlabs-realtime', label: t('ElevenLabs Realtime'), badge: provider === 'elevenlabs-realtime' && config.hasKey ? 'Saved' : null, desc: t('Eleven Realtime v1 API'), color: 'teal', icon: <BrandMark provider="elevenlabs" />, neutralTile: true },
                                     { id: 'deepgram-voice-agent', label: t('Deepgram Voice Agent'), badge: provider === 'deepgram-voice-agent' && config.hasKey ? 'Saved' : null, desc: t('Deepgram Voice Agent API'), color: 'purple', icon: <BrandMark provider="deepgram" />, neutralTile: true },
                                     { id: 'deepgram-flux', label: t('Deepgram Flux + My AI Provider'), badge: provider === 'deepgram-flux' && config.hasKey ? 'Saved' : null, desc: t('Flux STT + your active AI Provider'), color: 'purple', icon: <BrandMark provider="deepgram" />, neutralTile: true },
+                                    { id: 'openrouter-audio', label: t('OpenRouter Audio'), badge: provider === 'openrouter-audio' && config.hasKey ? 'Saved' : null, desc: t('Audio per turn, streamed text answers'), color: 'blue', icon: <BrandMark provider="openrouter" />, neutralTile: true },
                                     { id: 'amazon-sonic', label: t('Amazon Sonic'), badge: provider === 'amazon-sonic' && config.sonicRegion ? 'Saved' : null, desc: t('Amazon Bedrock realtime speech API'), color: 'blue', icon: <AudioLines />, neutralTile: true },
                                     { id: 'pipeline', label: t('Existing pipeline'), badge: null, desc: t('The Auto Answer engine; no extra key'), color: 'blue', icon: <BrandMark provider="natively" />, neutralTile: true },
                                 ]}

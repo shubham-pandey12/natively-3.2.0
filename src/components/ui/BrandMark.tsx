@@ -26,6 +26,7 @@ import { WHITE_ON_TRANSPARENT_MARKS } from './aiProviderMarks';
 import googlecloudMark from '../../assets/provider-logos/googlecloud.svg?raw';
 import groqMark from '../../assets/provider-logos/groq.svg?raw';
 import openaiMark from '../../assets/provider-logos/openai.svg?raw';
+import openrouterMark from '../../assets/provider-logos/openrouter.svg?raw';
 import deepgramMark from '../../assets/provider-logos/deepgram.svg?raw';
 import elevenlabsMark from '../../assets/provider-logos/elevenlabs.svg?raw';
 import azureMark from '../../assets/provider-logos/azure.svg?raw';
@@ -50,6 +51,7 @@ export const BRAND_MARKS: Record<string, string> = {
     google: googlecloudMark,
     groq: groqMark,
     openai: openaiMark,
+    openrouter: openrouterMark,
     deepgram: deepgramMark,
     elevenlabs: elevenlabsMark,
     azure: azureMark,
