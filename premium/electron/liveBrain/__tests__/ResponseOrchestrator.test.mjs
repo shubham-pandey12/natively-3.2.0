@@ -1307,3 +1307,23 @@ test('D21 a Sonic no-action final restores the earlier answer slot and question'
     assert.equal(h.events.filter(([kind]) => kind === 'replace').at(-1)[2].restore, true);
     assert.equal(h.events.findLast(([kind]) => kind === 'question')[1].text, 'First question?');
 });
+
+test('a distinct new question during a cancelled answer keeps a separate interviewer row', () => {
+    const h = interruptionRig();
+    h.send('interviewer_speech_started', { itemId: 'sql' });
+    h.transcript('What do you check when SQL queries are slow?', { itemId: 'sql' });
+    h.start('old');
+    h.delta('old', 'Check the execution plan.');
+    h.clock.advance(100);
+    h.send('interviewer_speech_started', { itemId: 'url' });
+    h.done('old', 'cancelled', { cancelReason: 'interviewer_barge_in' });
+    h.start('next');
+    h.delta('next', 'Start with a create endpoint.');
+    h.transcript('How would you design a URL shortener?', { itemId: 'url' });
+    h.done('next');
+
+    const questions = h.events.filter(([kind, value]) => kind === 'question' && !value.discard);
+    assert.equal(new Set(questions.map(([, value]) => value.questionId)).size, 2);
+    assert.equal(questions.at(-1)[1].text, 'How would you design a URL shortener?');
+    assert.equal(h.events.some(([kind]) => kind === 'replace'), false);
+});

@@ -5,6 +5,8 @@ import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 import { decideResetCancel, resolveLiveAnswerBatch, shouldApplyLiveAnswerDiscard } from '../../lib/chatStreamGuard.mjs';
 
+import { keepsPartialOnDiscard } from '../../lib/liveBrainChat.mjs';
+
 const ui = readFileSync(new URL('../NativelyInterface.tsx', import.meta.url), 'utf8').replaceAll('\r\n', '\n');
 const resetHandlers = [...ui.matchAll(/^    resetCancel: (async \(\) => \{[\s\S]*?^    \}),$/gm)]
   .map(([, handler]) => handler);
@@ -93,6 +95,7 @@ test('a correction marks only its generation and seals the discarded draft for t
     setMessages: (update) => { rows = update(rows); },
     resolveLiveAnswerBatch,
     shouldApplyLiveAnswerDiscard,
+    keepsPartialOnDiscard,
     hasOtherLiveRequest: () => false,
     setIsProcessing: () => {},
     flushToken: () => { rows = rows.map(row => row.id === 'draft' ? { ...row, isStreaming: false } : row); },

@@ -42,10 +42,11 @@ export function placeLiveBrainQuestion(messages, question) {
   const answerIndex = next.findIndex((message) => message.id === liveBrainAnswerRowId(question.generationId)
     || message.whatToAnswerGeneration === question.generationId);
   const rowIndex = next.findIndex((message) => message.id === id);
-  if (answerIndex < 0 || rowIndex < answerIndex) return next;
+  if (answerIndex < 0 || rowIndex === answerIndex - 1) return next;
   const row = next[rowIndex];
   const without = next.filter((_, i) => i !== rowIndex);
-  return [...without.slice(0, answerIndex), row, ...without.slice(answerIndex)];
+  const insertAt = rowIndex < answerIndex ? answerIndex - 1 : answerIndex;
+  return [...without.slice(0, insertAt), row, ...without.slice(insertAt)];
 }
 
 /** Rebind the display slot. The generation still identifies each independent stream. */

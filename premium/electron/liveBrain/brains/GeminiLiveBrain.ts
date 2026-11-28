@@ -112,6 +112,8 @@ export class GeminiLiveBrain implements LiveBrain {
     private speaking = false;
     private providerTurnActive = false;
     private responseSequence = 0;
+    private speechSequence = 0;
+    private speechItemId?: string;
     private responseId?: string;
     private discardOutput = false;
     private turnInterrupted = false;
@@ -353,13 +355,17 @@ export class GeminiLiveBrain implements LiveBrain {
             || (!isLateTranscript && !this.responseId && typeof transcript?.text === 'string' && transcript.text.trim())) {
             this.providerTurnActive = true;
             if (!this.speaking) {
-                this.emit({ type: 'interviewer_speech_started', at });
+                this.flushInputTranscript(at);
+                if (!this.isCurrentLifecycle(socket, generation)) return;
+                const namespace = this.context?.responseNamespace ?? this.context?.sessionId;
+                this.speechItemId = `${namespace}:speech:${++this.speechSequence}`;
+                this.emit({ type: 'interviewer_speech_started', at, itemId: this.speechItemId });
                 if (!this.isCurrentLifecycle(socket, generation)) return;
             }
             this.speaking = true;
         }
         if (typeof interim === 'string' && interim.trim()) {
-            this.emit({ type: 'interviewer_transcript', text: interim, final: false, at });
+            this.emit({ type: 'interviewer_transcript', text: interim, final: false, at, itemId: this.speechItemId });
             if (!this.isCurrentLifecycle(socket, generation)) return;
         }
         // Gemini sends the interviewer's words as small pieces, usually without
@@ -368,7 +374,7 @@ export class GeminiLiveBrain implements LiveBrain {
         if (!isLateTranscript && typeof transcript?.text === 'string' && transcript.text) {
             this.inputTranscript += transcript.text;
             if (this.inputTranscript.trim()) {
-                this.emit({ type: 'interviewer_transcript', text: this.inputTranscript.replace(/\s+/g, ' ').trim(), final: false, at });
+                this.emit({ type: 'interviewer_transcript', text: this.inputTranscript.replace(/\s+/g, ' ').trim(), final: false, at, itemId: this.speechItemId });
                 if (!this.isCurrentLifecycle(socket, generation)) return;
             }
         }
@@ -457,7 +463,7 @@ export class GeminiLiveBrain implements LiveBrain {
 
     private stopSpeaking(at: number): void {
         this.speaking = false;
-        this.emit({ type: 'interviewer_speech_stopped', at });
+        this.emit({ type: 'interviewer_speech_stopped', at, itemId: this.speechItemId });
     }
 
     private fillSilence(): void {
@@ -551,7 +557,7 @@ export class GeminiLiveBrain implements LiveBrain {
     private flushInputTranscript(at: number): void {
         const text = this.inputTranscript.replace(/\s+/g, ' ').trim();
         this.inputTranscript = '';
-        if (text) this.emit({ type: 'interviewer_transcript', text, final: true, at });
+        if (text) this.emit({ type: 'interviewer_transcript', text, final: true, at, itemId: this.speechItemId });
     }
 
     requestSessionRollover(inMs: number): boolean {
@@ -612,6 +618,7 @@ export class GeminiLiveBrain implements LiveBrain {
         this.resumeHandle = undefined;
         this.resuming = false;
         this.inputTranscript = '';
+        this.speechItemId = undefined;
         this.lastTurnClosedAt = undefined;
         this.speaking = false;
         this.providerTurnActive = false;

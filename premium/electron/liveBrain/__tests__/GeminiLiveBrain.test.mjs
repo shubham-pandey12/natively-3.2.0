@@ -627,3 +627,45 @@ test('MEDIUM-3: GeminiLiveBrain reports hasPendingHistoryContext while buffering
     await until(() => !brain.hasPendingHistoryContext());
     assert.equal(requests.some(req => req.clientContent?.turnComplete === false), true);
 });
+
+test('Gemini keeps a late SQL transcript with its answer and gives the next question its own row', async t => {
+    const { brain, events, connections } = await rig(t);
+    const { ResponseOrchestrator } = require('../../../../dist-electron/premium/electron/liveBrain/ResponseOrchestrator.js');
+    const { placeLiveBrainQuestion, liveBrainAnswerRowId } = await import('../../../../src/lib/liveBrainChat.mjs');
+    let rows = [];
+    const orchestrator = new ResponseOrchestrator({
+        clock: new FakeClock(),
+        overlay: {
+            showQuestion: question => { rows = placeLiveBrainQuestion(rows, question); },
+            showText: ({ generationId, text }) => {
+                const id = liveBrainAnswerRowId(generationId);
+                rows = [...rows.filter(row => row.id !== id), { id, role: 'assistant', text }];
+            },
+            setOutdated() {},
+            setInterviewerSpeaking() {},
+        },
+    });
+    brain.onEvent(event => orchestrator.handleEvent(event));
+    await brain.start(ctx());
+    const { socket } = connections[0];
+    send(socket, { voiceActivity: { type: 'ACTIVITY_START' } });
+    send(socket, output('Check the execution plan.'));
+    await until(() => rows.some(row => row.role === 'assistant'));
+    send(socket, speech('If SQL queries are still slow, what is the first thing you check?'));
+    send(socket, { serverContent: { turnComplete: true } });
+    await until(() => events.some(event => event.type === 'response_done'));
+    send(socket, { voiceActivity: { type: 'ACTIVITY_START' } });
+    send(socket, speech('How would you design a URL shortener?'));
+    send(socket, output('Start with a create endpoint and a redirect endpoint.'));
+    send(socket, { serverContent: { turnComplete: true } });
+    await until(() => events.filter(event => event.type === 'response_done').length === 2);
+    assert.deepEqual(rows.map(({ role, text }) => [role, text]), [
+        ['interviewer', 'If SQL queries are still slow, what is the first thing you check?'],
+        ['assistant', 'Check the execution plan.'],
+        ['interviewer', 'How would you design a URL shortener?'],
+        ['assistant', 'Start with a create endpoint and a redirect endpoint.'],
+    ]);
+    const finals = events.filter(event => event.type === 'interviewer_transcript' && event.final);
+    assert.ok(finals.every(event => event.itemId));
+    assert.notEqual(finals[0].itemId, finals[1].itemId);
+});

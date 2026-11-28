@@ -28,6 +28,16 @@ test('a question already above its answer stays where it is', () => {
   assert.deepEqual(next.map((row) => row.id), ['live-brain-q-q1', 'live-brain-text--1']);
 });
 
+test('a linked question is placed immediately above its answer across unrelated rows', () => {
+  const rows = [
+    { id: 'live-brain-q-sql', role: 'interviewer', text: 'SQL question' },
+    { id: 'other', role: 'system', text: 'Unrelated turn' },
+    { id: 'live-brain-text--7', role: 'system', text: 'SQL answer' },
+  ];
+  const next = placeLiveBrainQuestion(rows, { questionId: 'sql', text: 'SQL question', done: true, generationId: -7 });
+  assert.deepEqual(next.map(row => row.id), ['other', 'live-brain-q-sql', 'live-brain-text--7']);
+});
+
 test('a late Flux question is placed above the existing answer writer row', () => {
   const rows = [
     { id: 'older', role: 'system', text: 'Earlier answer' },

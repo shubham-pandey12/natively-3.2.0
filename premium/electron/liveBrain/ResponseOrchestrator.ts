@@ -450,7 +450,8 @@ export class ResponseOrchestrator<Timer> {
                         : this.supersedeForNewTurn(true);
                 // An answer cut off before its first word has nothing to keep:
                 // marking it outdated only left an empty "Outdated answer" row.
-                const interrupted = previous?.cutOff && (previous.source === 'text' || previous.textShown) ? previous : undefined;
+                const interrupted = previous?.cutOff && (previous.source === 'text' || previous.textShown)
+                    && !isUnrelatedNewTopicForClarification(question) ? previous : undefined;
                 const turnCtx = this.buildContextForTurn(question, replacesAutomaticAnswer, event.turnKey, false);
                 const clarification = this.pendingClarification;
                 const answeringClarification = clarification && !isUnrelatedNewTopicForClarification(question);
@@ -857,6 +858,8 @@ export class ResponseOrchestrator<Timer> {
             this.settleFiller();
             return;
         }
+        const newTopic = Boolean(turn?.bubble?.transcriptFinal
+            && isUnrelatedNewTopicForClarification(turn.bubble.base));
         if (response.kind === 'ask' && response.text.trim()) {
             if (!response.previous && this.current) {
                 response.previous = this.current;
@@ -865,7 +868,7 @@ export class ResponseOrchestrator<Timer> {
             if (response.askGenerationId === undefined) {
                 response.askGenerationId = nextTextGeneration--;
                 const previous = this.current;
-                if (previous?.cutOff) {
+                if (previous?.cutOff && !newTopic) {
                     this.replaceInterrupted(previous, response.askGenerationId, turn?.bubble, { askId: response.id });
                     response.replaced = true;
                 }
@@ -884,7 +887,7 @@ export class ResponseOrchestrator<Timer> {
             response.previous = this.current;
             response.previousWasOutdated = this.current?.outdated;
             response.generationId = nextTextGeneration--;
-            if (response.previous?.cutOff) {
+            if (response.previous?.cutOff && !newTopic) {
                 this.replaceInterrupted(response.previous, response.generationId, turn?.bubble);
                 response.updated = true;
                 response.replaced = true;
@@ -1068,7 +1071,9 @@ export class ResponseOrchestrator<Timer> {
         const speech = this.speechTurns.at(-1);
         const unassignedSpeech = speech && !speech.answer ? speech : undefined;
         const openQuestion = this.question?.open ? this.question : undefined;
-        let bubble = unassignedSpeech?.bubble ?? openQuestion;
+        // A keyed turn owns its transcript. An unkeyed bubble can belong to
+        // the preceding turn and must not be inherited by a new answer.
+        let bubble = unassignedSpeech?.itemId ? unassignedSpeech.bubble : unassignedSpeech?.bubble ?? openQuestion;
         if (openQuestion) this.closeQuestion();
         this.closeBubble(bubble);
         if (!bubble) {
