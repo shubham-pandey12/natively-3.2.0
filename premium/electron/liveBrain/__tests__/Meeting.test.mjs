@@ -910,7 +910,7 @@ function fluxEngineRig(t, options = {}) {
         pipeline: { activate: () => 'failed', cancel() { } },
         emitQuestion: ev => overlay.push(ev),
         onFailure,
-    }, flux), () => { });
+    }, flux, ...(options.clock ? [options.clock] : [])), () => { });
     t.after(() => {
         routing.stop();
         engine.reset();
@@ -2259,4 +2259,33 @@ test('A drop seals visible realtime output as interrupted and never duplicates t
     assert.deepEqual(h.calls, []);
     const lastText = h.events.filter(event => event.responseText).at(-1).responseText;
     assert.deepEqual(lastText, { text: 'I checked the request logs and tenant identifiers.', done: true, interrupted: true });
+});
+
+test('Flux replay of the 2026-11-28 drop: noise capture stops keep Flux and the next real question is answered by the writer', async (t) => {
+    const { FakeClock } = await import('../../autoAnswer/__tests__/fakeClock.mjs');
+    const clock = new FakeClock();
+    const h = fluxEngineRig(t, { clock });
+    const session = h.routing.activeSession;
+    assert.ok(session);
+    // Natively's system-audio VAD fires on noise (Groq heard "you" / "Thank you.");
+    // Flux hears no speech and sends nothing. Before the fix, two of these dropped Flux.
+    for (const gap of [24_000, 55_000, 6_000, 8_000]) {
+        clock.advance(gap);
+        session.noteSpeechStop(clock.now());
+    }
+    clock.advance(20_000);
+    assert.equal(session.isUsingPipeline(), false, 'Flux must not fail over to the backup pipeline');
+
+    h.queuedStreams.push(async function* () {
+        yield 'If Redis goes down, the API falls back to the database with tight timeouts and a circuit breaker.';
+    });
+    const question = 'Imagine your Redis server goes down during peak traffic. What happens to your API requests?';
+    h.flux.emit({ type: 'interviewer_speech_started', at: clock.now() });
+    h.flux.emit({ type: 'interviewer_transcript', text: question, final: true, at: clock.now() });
+    h.flux.emit({ type: 'interviewer_speech_stopped', at: clock.now() });
+    h.flux.emit({ type: 'decision', decisionId: 'd1', action: 'answer', question, turnKey: 'flux-p2:c1:t0', at: clock.now() });
+    await untilCondition(() => h.answers.length === 1);
+    assert.equal(h.streamCalls.length, 1);
+    assert.match(h.answers[0].ans, /circuit breaker/);
+    assert.equal(session.isUsingPipeline(), false);
 });
