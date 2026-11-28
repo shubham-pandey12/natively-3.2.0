@@ -2289,3 +2289,86 @@ test('Flux replay of the 2026-11-28 drop: noise capture stops keep Flux and the 
     assert.match(h.answers[0].ans, /circuit breaker/);
     assert.equal(session.isUsingPipeline(), false);
 });
+
+function failoverToFluxRig(t, { clock } = {}) {
+    const brains = {};
+    const writerRequests = [];
+    const switches = [];
+    let pipelineActivations = 0;
+    const session = createMeeting({
+        sessionId: 'failover-to-flux', provider: 'gemini-live', apiKey: 'gemini-key',
+        resolveProvider: id => (id === 'gemini-live' ? { apiKey: 'gemini-key' }
+            : id === 'deepgram-flux' ? { apiKey: 'flux-key' } : undefined),
+        engine: {
+            setAutomaticAnswerOutdated() { }, canAutoAnswer: () => true,
+            runLiveBrainAnswer(request) {
+                writerRequests.push(request);
+                request.onFirstText?.(Date.now());
+                request.onComplete?.('Use a circuit breaker and fall back to the database.', {});
+                return { generationId: 900 + writerRequests.length, done: Promise.resolve({ status: 'completed' }) };
+            },
+        },
+        pipeline: { activate: () => { pipelineActivations++; return 'failed'; }, cancel() { } },
+        emitQuestion() { },
+        onFailure() { },
+    }, id => {
+        if (id !== 'gemini-live' && id !== 'deepgram-flux') return undefined;
+        const brain = new FakeLiveBrain(id);
+        brain.id = id;
+        brains[id] = brain;
+        return brain;
+    }, ...(clock ? [clock] : []));
+    const originalLog = console.log;
+    console.log = (...args) => {
+        if (args[0] === '[LiveBrain:supervisor] switch') switches.push(args[1]);
+        else originalLog(...args);
+    };
+    t.after(() => { console.log = originalLog; session.stop(); });
+    return { session, brains, writerRequests, switches, pipelineActivations: () => pipelineActivations };
+}
+
+for (const [label, failure] of [
+    ['a fatal auth error', { type: 'error', code: 'auth', fatal: true }],
+    ['a fatal network error', { type: 'error', code: 'network', fatal: true }],
+]) {
+    test(`Failover: Gemini Live ${label} hands the meeting to Deepgram Flux, which answers through the AI provider`, async t => {
+        const h = failoverToFluxRig(t);
+        h.session.start();
+        await flush();
+        assert.ok(h.brains['gemini-live']);
+        h.brains['gemini-live'].emit(failure);
+        await flush();
+        assert.ok(h.brains['deepgram-flux'], 'Flux must be created as the next realtime brain');
+        assert.equal(h.session.isUsingPipeline(), false);
+        assert.deepEqual(h.switches.at(-1), { from: 'gemini-live', to: 'deepgram-flux', reason: failure.code, elapsedMs: 0 });
+
+        const question = 'What happens to your API requests if Redis goes down?';
+        const flux = h.brains['deepgram-flux'];
+        flux.emit({ type: 'interviewer_speech_started', at: Date.now() });
+        flux.emit({ type: 'interviewer_transcript', text: question, final: true, at: Date.now() });
+        flux.emit({ type: 'interviewer_speech_stopped', at: Date.now() });
+        flux.emit({ type: 'decision', decisionId: 'f1', action: 'answer', question, turnKey: 'failover:c1:t0', at: Date.now() });
+        await flush();
+        assert.equal(h.writerRequests.length, 1);
+        assert.equal(h.writerRequests[0].question, question);
+        assert.equal(h.pipelineActivations(), 0, 'the backup pipeline must not answer');
+        assert.equal(h.session.isUsingPipeline(), false);
+    });
+}
+
+test('Failover: Gemini Live response timeouts hand the meeting to Flux', async t => {
+    const { FakeClock } = await import('../../autoAnswer/__tests__/fakeClock.mjs');
+    const clock = new FakeClock();
+    const h = failoverToFluxRig(t, { clock });
+    h.session.start();
+    await flush();
+    const gemini = h.brains['gemini-live'];
+    gemini.emit({ type: 'interviewer_speech_stopped', at: clock.now() });
+    clock.advance(6_100);
+    gemini.emit({ type: 'interviewer_speech_stopped', at: clock.now() });
+    clock.advance(6_100);
+    await flush();
+    assert.ok(h.brains['deepgram-flux']);
+    assert.deepEqual(h.switches.at(-1), { from: 'gemini-live', to: 'deepgram-flux', reason: 'response_timeout', elapsedMs: 0 });
+});
+
