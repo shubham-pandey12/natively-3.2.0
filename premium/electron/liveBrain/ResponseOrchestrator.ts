@@ -151,6 +151,9 @@ const STT_QUESTION_MAX_AGE_MS = 8_000;
 // interrupted its audio turn). Includes Flux/Gemini "MM." / "mm" / "M.M." / "M" variants.
 const FILLER_WORD = String.raw`(?:m+-?h+m+|m+\.m+|m+|h+m+|u+h+[\s-]?h+u+h+|uh+|um+|okay|ok|k|right|yeah|yep|yes|sure|got it|i see|alright|all right|cool|nice|good|great|thank you|thanks|take your time|go ahead|no worries|no problem|of course|that makes sense|makes sense|fair enough)`;
 const FILLER_ONLY = new RegExp(String.raw`^${FILLER_WORD}(?:[\s,.!?-]+${FILLER_WORD})*[\s,.!?-]*$`, 'i');
+// Flux can deliver these polite prompts as a stream of growing partials.
+const FLUX_FILLER_WORD = String.raw`(?:hi|hello|go ahead whenever(?: you(?:(?:['’]re| are)(?: ready)?)?)?|${FILLER_WORD})`;
+const FLUX_FILLER_ONLY = new RegExp(String.raw`^${FLUX_FILLER_WORD}(?:[\s,.!?-]+${FLUX_FILLER_WORD})*[\s,.!?-]*$`, 'i');
 // A lone word with no question mark ("I", "So.") is a speech fragment, not a
 // question. "Redis?" and multi-word turns still pass.
 const SINGLE_WORD_FRAGMENT = /^[\p{L}\p{N}'’-]+[\s.,!…-]*$/u;
@@ -158,11 +161,11 @@ const SINGLE_WORD_FRAGMENT = /^[\p{L}\p{N}'’-]+[\s.,!…-]*$/u;
 // interviewer says something that is not filler. Two words, not one: a lone
 // "Nice." or "Hmm?" would otherwise kill the answer with nothing to replace it.
 const INTERRUPT_MIN_WORDS = 2;
-const FILLER_PHRASE = new RegExp(String.raw`(?<![\p{L}\p{N}])${FILLER_WORD}(?![\p{L}\p{N}])`, 'giu');
+const FILLER_PHRASE = new RegExp(String.raw`(?<![\p{L}\p{N}])${FLUX_FILLER_WORD}(?![\p{L}\p{N}])`, 'giu');
 
-export function isFillerOnly(text: string): boolean {
+export function isFillerOnly(text: string, flux = false): boolean {
     const clean = text.trim();
-    return /^a\.?$/i.test(clean) || FILLER_ONLY.test(clean);
+    return /^a\.?$/i.test(clean) || (flux ? FLUX_FILLER_ONLY : FILLER_ONLY).test(clean);
 }
 
 /** A turn that never gets an automatic answer unless an Ask is waiting:
@@ -220,7 +223,7 @@ export class ResponseOrchestrator<Timer> {
         this.questionNamespace = `${ports.sessionId ?? 'lb'}:${++nextOrchestratorSession}`;
     }
 
-    handleEvent(event: LiveBrainEvent): OrchestratorDisposition | undefined {
+    handleEvent(event: LiveBrainEvent, flux = false): OrchestratorDisposition | undefined {
         switch (event.type) {
             case 'interviewer_barge_in_candidate':
                 this.interruptActiveWriter(event.text);
@@ -229,7 +232,7 @@ export class ResponseOrchestrator<Timer> {
                 if (event.final && (!event.itemId || this.findSpeechTurn(event.itemId) === this.speechTurns.at(-1))) {
                     this.noteClarificationTranscript(event.text);
                 }
-                return this.noteProviderTranscript(event.text, event.final, event.itemId);
+                return this.noteProviderTranscript(event.text, event.final, event.itemId, flux);
             case 'interviewer_speech_started':
                 if (this.answerTurn) this.answerTurn.superseded = true;
                 this.startSpeechTurn(event.at, event.itemId);
@@ -248,7 +251,7 @@ export class ResponseOrchestrator<Timer> {
                 if (!this.ports.answerWriter) return;
                 const question = event.question?.trim();
                 if (!question) return;
-                if (!this.askPending && isNonQuestionTurn(question)) return;
+                if (!this.askPending && (isFillerOnly(question, true) || isNonQuestionTurn(question))) return;
                 const replacesAutomaticAnswer = this.current?.source === 'writer' && this.current.completedAt === undefined;
                 const turnCtx = this.buildContextForTurn(question, replacesAutomaticAnswer, event.turnKey, true);
                 this.ports.answerWriter.prepareDraft?.({
@@ -263,7 +266,7 @@ export class ResponseOrchestrator<Timer> {
                 this.ports.answerWriter?.cancelDraft?.('turn_resumed', event.turnKey);
                 break;
             case 'decision':
-                if (this.ports.answerWriter) this.handleDecision(event);
+                if (this.ports.answerWriter) this.handleDecision(event, flux || event.turnKey !== undefined);
                 break;
             case 'response_silent':
                 this.pendingDraftContext = undefined;
@@ -412,7 +415,7 @@ export class ResponseOrchestrator<Timer> {
         this.replacedWriterTurn = undefined;
     }
 
-    private handleDecision(event: Extract<LiveBrainEvent, { type: 'decision' }>): void {
+    private handleDecision(event: Extract<LiveBrainEvent, { type: 'decision' }>, flux: boolean): void {
         switch (event.action) {
             case 'answer': {
                 const question = event.question?.trim();
@@ -425,7 +428,7 @@ export class ResponseOrchestrator<Timer> {
                 // Clear filler is dropped here; anything else goes to the model, which
                 // replies No action when the turn needs no answer. A lone word while an
                 // answer is still streaming is also dropped, so "Nice." cannot cancel it.
-                if (!this.askPending && (isFillerOnly(question) || (isNonQuestionTurn(question) && this.hasStreamingWriter()))) {
+                if (!this.askPending && (isFillerOnly(question, flux) || (isNonQuestionTurn(question) && this.hasStreamingWriter()))) {
                     this.ports.answerWriter?.cancelDraft?.('filler_turn', event.turnKey);
                     this.settleFiller();
                     this.closeQuestion();
@@ -735,7 +738,7 @@ export class ResponseOrchestrator<Timer> {
         if (current?.source !== 'writer' || current.completedAt !== undefined || current.interrupted) return;
         if (this.askPending || !this.ports.answerWriter) return;
         const clean = text.replace(/\s+/g, ' ').trim();
-        if (!clean || isFillerOnly(clean)) return;
+        if (!clean || isFillerOnly(clean, true)) return;
         const words = clean.replace(FILLER_PHRASE, ' ').match(/[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*/gu);
         if ((words?.length ?? 0) < INTERRUPT_MIN_WORDS) return;
         this.noteCutOff();
@@ -911,9 +914,17 @@ export class ResponseOrchestrator<Timer> {
         return itemId ? this.speechTurns.findLast(turn => turn.itemId === itemId) : this.speechTurns.at(-1);
     }
 
-    private noteProviderTranscript(text: string, final: boolean, itemId?: string): OrchestratorDisposition | undefined {
+    private noteProviderTranscript(text: string, final: boolean, itemId?: string, flux = false): OrchestratorDisposition | undefined {
         const clean = text.replace(/\s+/g, ' ').trim();
         if (!clean) return;
+        if (flux && !this.askPending && isFillerOnly(clean, true)) {
+            if (final && this.question?.open) {
+                this.discardQuestion(this.question);
+                this.question.base = '';
+                this.question.live = '';
+            }
+            return;
+        }
         if (itemId) {
             const speech = this.findSpeechTurn(itemId);
             if (!speech) return;

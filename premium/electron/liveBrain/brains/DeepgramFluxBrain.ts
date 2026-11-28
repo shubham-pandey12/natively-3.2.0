@@ -89,6 +89,8 @@ export class DeepgramFluxBrain implements LiveBrain {
     private audioTimer?: ReturnType<typeof setInterval>;
     private ready = false;
     private readyAt?: number;
+    private connectAt = 0;
+    private turnStart?: { index: number; at: number };
     private speaking = false;
     private failures = 0;
     private sequence = 0;
@@ -130,6 +132,7 @@ export class DeepgramFluxBrain implements LiveBrain {
             this.audio = Buffer.alloc(0);
         }
         if (this.ready) this.sendJson({ type: 'CloseStream' });
+        if (this.context) console.log('[LiveBrain:flux] stop', { connection: this.connectionSequence });
         this.dispose(new DeepgramFluxError('network'));
         this.emit({ type: 'status', status: 'closed' });
     }
@@ -197,6 +200,13 @@ export class DeepgramFluxBrain implements LiveBrain {
         // per connection instance so reconnects never adopt an earlier socket's draft.
         const namespace = context.responseNamespace ?? context.sessionId ?? this.id;
         this.currentConnectionKey = `${namespace}:c${++this.connectionSequence}`;
+        this.connectAt = Date.now();
+        this.turnStart = undefined;
+        console.log('[LiveBrain:flux] connect', {
+            connection: this.connectionSequence, attempt: this.failures + 1,
+            eotThreshold: this.options.eotThreshold ?? DEFAULT_EOT_THRESHOLD,
+            eotTimeoutMs: this.options.eotTimeoutMs ?? DEFAULT_EOT_TIMEOUT_MS,
+        });
         this.lastSequenceId = undefined;
         this.activeTurnIndex = undefined;
         this.lastFinalizedTurnIndex = undefined;
@@ -241,7 +251,7 @@ export class DeepgramFluxBrain implements LiveBrain {
             });
         });
         socket.on('close', (code, reason) => {
-            if (this.socket === socket) this.handleFailure(classify(code, reason.toString(), 'network'));
+            if (this.socket === socket) this.handleFailure(classify(code, reason.toString(), 'network'), code);
         });
         socket.on('error', () => {
             if (this.socket === socket) this.handleFailure('network');
@@ -290,10 +300,19 @@ export class DeepgramFluxBrain implements LiveBrain {
         const transcript = typeof event.transcript === 'string'
             ? event.transcript.replace(/\s+/g, ' ').trim() : '';
 
+        if (event.event === 'EndOfTurn' || event.event === 'EagerEndOfTurn' || event.event === 'TurnResumed') {
+            console.log('[LiveBrain:flux] turn', {
+                connection: this.connectionSequence, event: event.event, turn_index: turnIndex,
+                transcriptLength: transcript.length,
+                sinceStartMs: this.turnStart?.index === turnIndex ? at - this.turnStart.at : null,
+                audioLagMs: at - this.audioThrough,
+            });
+        }
         switch (event.event) {
             case 'StartOfTurn':
                 if (!this.speaking || turnIndex !== this.activeTurnIndex) {
                     if (!this.cancelActiveEagerIfTurnAdvanced(turnIndex, at, context, socket)) return;
+                    this.turnStart = { index: turnIndex, at };
                     this.speaking = true;
                     this.activeTurnIndex = turnIndex;
                     this.lastPartialText = '';
@@ -388,7 +407,8 @@ export class DeepgramFluxBrain implements LiveBrain {
         this.clearSetupTimer();
         this.ready = true;
         this.readyAt = Date.now();
-        this.audioThrough = Date.now();
+        this.audioThrough = this.readyAt;
+        console.log('[LiveBrain:flux] ready', { connection: this.connectionSequence, elapsedMs: this.readyAt - this.connectAt });
         this.audioTimer = setInterval(() => this.fillSparseSilence(), SILENCE_FILL_INTERVAL_MS);
         const startup = this.startup;
         this.emit({ type: 'status', status: 'ready' });
@@ -397,7 +417,7 @@ export class DeepgramFluxBrain implements LiveBrain {
         startup?.resolve();
     }
 
-    private handleFailure(code: LiveBrainErrorCode): void {
+    private handleFailure(code: LiveBrainErrorCode, closeCode?: number): void {
         const context = this.context;
         if (!context) return;
         if (this.readyAt !== undefined && Date.now() - this.readyAt >= REALTIME_READY_RESET_MS) {
@@ -416,6 +436,10 @@ export class DeepgramFluxBrain implements LiveBrain {
         const backoff = this.options.backoffMs;
         const limit = backoff ? backoff.length : MAX_RETRIES;
         const fatal = !retryable || attempt >= limit;
+        console.log('[LiveBrain:flux] failure', {
+            connection: this.connectionSequence, code, attempt: attempt + 1,
+            outcome: fatal ? 'fatal' : 'retrying', closeCode: closeCode ?? null,
+        });
         if (fatal) {
             this.dispose(new DeepgramFluxError(code));
             this.emit({ type: 'error', code, fatal: true });

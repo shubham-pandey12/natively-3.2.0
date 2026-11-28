@@ -1205,6 +1205,49 @@ test('Phase 2: provider/route change, reconnect, and meeting end cancel active p
     assert.equal(h.sessionAssistantWrites.length, priorSessionWrites);
 });
 
+test('Flux late greeting and completed-answer backchannels preserve the original answer', async t => {
+    const h = fluxEngineRig(t);
+    const finishAnswer = Promise.withResolvers();
+    t.after(() => finishAnswer.resolve());
+    h.queuedStreams.push(async function* () {
+        yield 'I traced a production timeout to the database connection pool. ';
+        await finishAnswer.promise;
+        yield 'I checked the pool metrics and reduced the number of concurrent requests.';
+    });
+    const confirm = (index, text, at) => {
+        h.flux.emit({ type: 'interviewer_transcript', text, final: true, at });
+        h.flux.emit({ type: 'interviewer_speech_stopped', at });
+        h.flux.emit({ type: 'decision', decisionId: `d${index}`, action: 'answer', question: text, turnKey: `c1:t${index}`, at });
+    };
+    confirm(0, 'Can you tell me about a recent production issue you debugged?', 100);
+    await untilCondition(() => h.tokens.length > 0);
+    h.flux.emit({ type: 'interviewer_speech_started', at: 2_000 });
+    for (const text of ['Hi. Go ahead', 'Hi. Go ahead whenever you', 'Hi. Go ahead whenever you’re ready.']) {
+        h.flux.emit({ type: 'interviewer_barge_in_candidate', text, at: 2_500 });
+        h.flux.emit({ type: 'interviewer_transcript', text, final: false, at: 2_500 });
+    }
+    confirm(1, 'Hi. Go ahead whenever you’re ready.', 2_900);
+    await flush();
+    assert.equal(h.streamCalls.length, 1);
+    assert.equal(h.streamCalls[0].signal.aborted, false);
+    assert.deepEqual(h.discards, []);
+
+    finishAnswer.resolve();
+    await untilCondition(() => h.answers.length === 1);
+    for (const [index, text] of [[2, 'Mm-hmm'], [3, 'Okay']]) {
+        const at = 3_000 + index * 100;
+        h.flux.emit({ type: 'interviewer_speech_started', at });
+        confirm(index, text, at);
+    }
+    await flush();
+    assert.equal(h.streamCalls.length, 1);
+    assert.equal(h.answers.length, 1);
+    assert.match(h.answers[0].ans, /reduced the number of concurrent requests/);
+    assert.deepEqual(h.discards, []);
+    assert.equal(h.overlay.some(event => event.outdated || event.liveBrainReplacement || /Go ahead|Mm-hmm|Okay/.test(event.liveBrainQuestion?.text ?? '')), false);
+    h.routing.stop();
+});
+
 test('Phase 3: Flux filler mid-stream, correction before first token, stale drops, and fallback mid-replacement', async t => {
     const h = fluxEngineRig(t);
     const q1Gate = Promise.withResolvers();

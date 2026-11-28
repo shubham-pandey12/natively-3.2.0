@@ -50,6 +50,7 @@ export class BrainSupervisor<Timer> {
     private standby?: Lease;
     private stopped = true;
     private rollover?: Timer;
+    private responseTimeoutSource: 'provider' | 'capture' = 'capture';
     private deadline?: Timer;
     private responseTimeout?: Timer;
     private bargeInGrace?: Timer;
@@ -246,19 +247,25 @@ export class BrainSupervisor<Timer> {
         if (this.active?.ready) this.active.brain.addCandidateText(text, at);
     }
 
-    noteSpeechStop(at: number): void {
+    noteSpeechStop(at: number, source: 'provider' | 'capture' = 'capture'): void {
         const lease = this.active;
         if (!lease?.ready || lease.brain.id === 'pipeline') return;
         this.speaking = false;
         if (this.responseTimeout !== undefined || (this.latestSpeechStop !== undefined && at - this.latestSpeechStop < 1_500)) return;
         this.latestSpeechStop = at;
+        this.responseTimeoutSource = source;
         this.armResponseTimeout(lease);
     }
 
     private armResponseTimeout(lease: Lease): void {
         this.responseTimeout = this.options.clock.setTimeout(() => {
             this.responseTimeout = undefined;
-            if (this.active === lease && ++this.missed >= 2) this.fail(lease, 'response_timeout');
+            if (this.active !== lease) return;
+            this.missed++;
+            console.log('[LiveBrain:supervisor] response_timeout', {
+                brain: lease.brain.id, missed: this.missed, source: this.responseTimeoutSource,
+            });
+            if (this.missed >= 2) this.fail(lease, 'response_timeout');
         }, NO_RESPONSE_MS);
     }
 
@@ -283,9 +290,11 @@ export class BrainSupervisor<Timer> {
             const lease = this.create(id, reason);
             if (!lease) continue;
             this.active = lease;
-            this.options.onSwitch?.({
+            const change = {
                 from, to: id, reason: reason === 'meeting_start' && id !== preferred ? 'preferred_unavailable' : reason, elapsedMs: 0,
-            });
+            };
+            console.log('[LiveBrain:supervisor] switch', change);
+            this.options.onSwitch?.(change);
             this.launch(lease);
             return;
         }
@@ -362,7 +371,7 @@ export class BrainSupervisor<Timer> {
             this.speaking = true;
             this.clearResponseTimeout();
         }
-        if (event.type === 'interviewer_speech_stopped') this.noteSpeechStop(event.at);
+        if (event.type === 'interviewer_speech_stopped') this.noteSpeechStop(event.at, 'provider');
         if (event.type === 'provider_response_progress' && this.responseTimeout !== undefined && !this.speaking) {
             this.missed = 0;
             this.clearResponseTimeout();
@@ -449,10 +458,17 @@ export class BrainSupervisor<Timer> {
         this.flushExternalHistory(lease);
         const began = this.rolloverAt;
         if (began !== undefined) {
-            this.options.onRollover?.({ brain: id, reason: lease.reason, elapsedMs: this.options.clock.now() - began });
+            const rollover = { brain: id, reason: lease.reason, elapsedMs: this.options.clock.now() - began };
+            console.log('[LiveBrain:supervisor] rollover', rollover);
+            this.options.onRollover?.(rollover);
             this.rolloverAt = undefined;
         }
         const audio = this.audio;
+        if (id === 'deepgram-flux') {
+            console.log('[LiveBrain:supervisor] audio replay', {
+                brain: id, bufferedMs: this.audioSamples / 16, startupMs: lease.readyAt - lease.since,
+            });
+        }
         this.clearAudio();
         for (const chunk of audio) lease.brain.pushInterviewerAudio(chunk, 16_000);
         for (const candidate of this.candidates.splice(0)) {
@@ -470,6 +486,7 @@ export class BrainSupervisor<Timer> {
         if (this.standby) return;
         this.standby = this.create(lease.brain.id, reason);
         if (!this.standby) return;
+        console.log('[LiveBrain:supervisor] rollover setup', { brain: lease.brain.id, reason, inMs });
         this.forceHandoff = false;
         this.deadline = this.options.clock.setTimeout(() => {
             this.forceHandoff = true;
@@ -525,6 +542,7 @@ export class BrainSupervisor<Timer> {
         }
         const previous = this.active;
         const detachReason = this.forceHandoff ? 'forced_rollover' : 'rollover';
+        console.log('[LiveBrain:supervisor] promote', { from: previous?.brain.id, to: replacement.brain.id, reason: detachReason });
         this.missedTurnsDiscards = 0;
         this.groundingDiscards = 0;
         this.finishActiveResponse(previous, 'cancelled', 'rollover');
@@ -549,6 +567,9 @@ export class BrainSupervisor<Timer> {
     }
 
     private fail(lease: Lease, reason: string, retryFresh = false): void {
+        console.log('[LiveBrain:supervisor] fail', {
+            brain: lease.brain.id, reason, role: lease === this.active ? 'active' : lease === this.standby ? 'standby' : 'stale',
+        });
         if (lease === this.standby) {
             this.standby = undefined;
             this.release(lease, reason, 'standby');

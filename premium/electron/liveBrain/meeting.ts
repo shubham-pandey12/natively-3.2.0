@@ -145,7 +145,7 @@ export function createMeeting(
             && (lastCaptureStop ?? -Infinity) <= (closedCaptureStop ?? closedHandoff.at)));
     const notePendingTurn = (text: string, at: number, providerFinal: boolean): boolean => {
         const clean = text.replace(/\s+/g, ' ').trim();
-        if (!clean || isFillerOnly(clean) || duplicateHandoff(clean, at)) return false;
+        if (!clean || isFillerOnly(clean, supervisor.current?.id === 'deepgram-flux') || duplicateHandoff(clean, at)) return false;
         if (closedHandoff && (providerFinal || realtimeDisconnected || supervisor.current?.id === 'pipeline')) {
             if (!backupRun && providerFinal) {
                 closedHandoff = undefined;
@@ -183,7 +183,7 @@ export function createMeeting(
         retireTurn();
         pipelineDedupe = { normalized: normalizeQuestion(turn.text), expiresAt: clock.now() + PIPELINE_DEDUPE_MS, captureStop: lastCaptureStop ?? turn.at };
     };
-    const dispatchBackup = (route: 'writer' | 'pipeline' = 'writer', retry = false): void => {
+    const dispatchBackup = (reason: string, route: 'writer' | 'pipeline' = 'writer', retry = false): void => {
         const pending = unanswered;
         if (!started || !pending || backupRun || busyRetry) return;
         const { turn, providerFinal } = pending;
@@ -193,9 +193,10 @@ export function createMeeting(
         if (projected) turn.context = projected.text;
         const writer = route === 'writer' ? options.engine.runLiveBrainAnswer : undefined;
         if (!writer && route === 'writer') {
-            dispatchBackup('pipeline');
+            dispatchBackup('writer_unavailable', 'pipeline');
             return;
         }
+        console.log('[LiveBrain:meeting] dispatchBackup', { route, reason, turnId: turn.turnId });
         const run: BackupRun = { turn, visible: false };
         let result: LiveBrainPipelineActivation;
         try {
@@ -229,7 +230,7 @@ export function createMeeting(
             return;
         }
         if (typeof result === 'string') {
-            if (route === 'writer' && result !== 'busy') dispatchBackup('pipeline');
+            if (route === 'writer' && result !== 'busy') dispatchBackup('writer_dispatch_failed', 'pipeline');
             else {
                 closeHandoff(turn);
                 showStatus('Answer failed');
@@ -248,7 +249,7 @@ export function createMeeting(
             if (!succeeded && !cancelled && !run.visible && !unanswered && (busy || route === 'writer')) {
                 unanswered = pending;
                 if (busy && !retry) parkBackup(turn, route);
-                else if (route === 'writer' && !busy) dispatchBackup('pipeline');
+                else if (route === 'writer' && !busy) dispatchBackup('writer_no_usable_answer', 'pipeline');
                 else {
                     retireTurn();
                     showStatus('Answer failed');
@@ -264,7 +265,7 @@ export function createMeeting(
                 showStatus('Answer ready');
             } else if (!cancelled) showStatus('Answer failed');
             else showStatus(realtimeDisconnected ? 'Reconnecting' : 'Listening');
-            if (unanswered && (realtimeDisconnected || supervisor.current?.id === 'pipeline')) dispatchBackup();
+            if (unanswered && (realtimeDisconnected || supervisor.current?.id === 'pipeline')) dispatchBackup('pending_after_backup');
             else if (unanswered?.providerFinal) {
                 closedHandoff = undefined;
                 closedItemId = undefined;
@@ -285,7 +286,7 @@ export function createMeeting(
     const retryBackup = () => {
         const retry = busyRetry;
         clearBusyRetry();
-        if (retry && unanswered?.turn.turnId === retry.turnId) dispatchBackup(retry.route, true);
+        if (retry && unanswered?.turn.turnId === retry.turnId) dispatchBackup('retry_after_busy', retry.route, true);
         flushDeferredFailure();
     };
     const settleWriterRun = (run: symbol, outcomeStatus: 'completed' | 'cancelled' | 'failed') => {
@@ -365,9 +366,26 @@ export function createMeeting(
             }
             return null;
         }
+        const generationId = res.generationId;
+        console.log('[LiveBrain:meeting] writer start', {
+            generationId, transcriptLength: request.question.length, replaces: request.replacesAutomaticAnswer,
+            ...(request.replacesAutomaticAnswer ? { replaceReason: 'confirmed_substantive_turn' } : {}),
+            ...(stopAt === undefined ? {} : { sinceSpeechStopMs: clock.now() - stopAt }),
+        });
+        const logCancel = () => console.log('[LiveBrain:meeting] writer cancel', {
+            generationId, reason: request.signal.reason,
+        });
+        if (request.signal.aborted) logCancel();
+        else request.signal.addEventListener('abort', logCancel, { once: true });
         void res.done.then(({ status: dispatchStatus }) => {
+            request.signal.removeEventListener('abort', logCancel);
+            console.log('[LiveBrain:meeting] writer complete', { generationId, status: dispatchStatus });
             settleWriterRun(run, dispatchStatus === 'completed' || dispatchStatus === 'partial' ? 'completed' : dispatchStatus === 'cancelled' ? 'cancelled' : 'failed');
-        }, () => settleWriterRun(run, 'failed'));
+        }, () => {
+            request.signal.removeEventListener('abort', logCancel);
+            console.log('[LiveBrain:meeting] writer complete', { generationId, status: 'failed' });
+            settleWriterRun(run, 'failed');
+        });
         return res;
     };
     const answerWriter = options.engine.runLiveBrainAnswer
@@ -432,6 +450,13 @@ export function createMeeting(
         }).text),
         overlay: createLiveBrainOverlayPort({
             emitQuestion: event => {
+                if (event.liveBrainReplacement?.writer) {
+                    console.log('[LiveBrain:meeting] writer replace', {
+                        generationId: event.generationId,
+                        previousGenerationId: event.liveBrainReplacement.previousGenerationId,
+                        reason: 'interviewer_interrupted',
+                    });
+                }
                 if (event.responseText?.text.trim() || event.clarification?.trim()) {
                     presented = true;
                     const pending = unanswered?.turn;
@@ -509,7 +534,7 @@ export function createMeeting(
             }
             if (data.to === 'pipeline') {
                 options.pipeline?.warm?.();
-                dispatchBackup();
+                dispatchBackup(data.reason);
             }
         },
         onRollover: data => diagnostic('rollover', data),
@@ -564,7 +589,7 @@ export function createMeeting(
                     // status is not overwritten while it is answering.
                     deferredFailure = event.code;
                 }
-                dispatchBackup();
+                dispatchBackup(failed ? event.code : 'provider_disconnected');
                 flushDeferredFailure();
             }
 
@@ -579,13 +604,13 @@ export function createMeeting(
                     }
                     if (duplicateHandoff(event.text, event.at, event.itemId)) return { kind: 'interviewer_already_recorded' };
                     const confirmed = notePendingTurn(event.text, event.at, true);
-                    if (confirmed && realtimeDisconnected) dispatchBackup();
+                    if (confirmed && realtimeDisconnected) dispatchBackup('confirmed_while_disconnected');
                     else if (confirmed && supervisor.hasPendingExternalHistory()) {
                         diagnostic('history-sync-fallback', {
                             ledgerRevision: supervisor.getPendingHistoryRevision(),
                             route: supervisor.current?.id ?? 'none', outcome: 'writer_before_followup',
                         });
-                        dispatchBackup('writer');
+                        dispatchBackup('history_sync_pending');
                     }
                 } else if (closedHandoff) {
                     return { kind: 'suppressed' };
@@ -646,7 +671,7 @@ export function createMeeting(
         if (debug && event.type === 'response_silent') speechStoppedAt = undefined;
         // Pipeline emits observations for memory and diagnostics. Its native
         // answer events already carry the generation IDs used by Phase 1.
-        const disposition = id !== 'pipeline' ? orchestrator.handleEvent(event) : undefined;
+        const disposition = id !== 'pipeline' ? orchestrator.handleEvent(event, id === 'deepgram-flux') : undefined;
         if (id === 'pipeline' && event.type === 'response_started') orchestrator.replaceWithExternalAnswer();
         else if (id === 'pipeline' && event.type === 'response_delta') {
             presented = true;
@@ -741,6 +766,7 @@ export function createMeeting(
             orchestrator.noteCapturedSpeechStop(at);
             unclaimedCaptureStops.push(at);
             if (unclaimedCaptureStops.length > 2) unclaimedCaptureStops.shift();
+            if (supervisor.current?.id === 'deepgram-flux') console.log('[LiveBrain:meeting] capture stop', { at });
             supervisor.noteSpeechStop(at);
         },
         isPipeline() { return supervisor.current?.id === 'pipeline'; },
@@ -761,7 +787,7 @@ export function createMeeting(
             }
             if (brain instanceof PipelineBrain) {
                 if (busyRetry || backupRun) {
-                    if (final && notePendingTurn(text, at, false) && !backupRun) dispatchBackup();
+                    if (final && notePendingTurn(text, at, false) && !backupRun) dispatchBackup('capture_final_on_pipeline');
                     return true;
                 }
                 if (final && !isFillerOnly(text)) {
@@ -789,13 +815,13 @@ export function createMeeting(
                         unclaimedCaptureStops.length = 0;
                     }
                     if (notePendingTurn(text, at, false)) {
-                        if (realtimeDisconnected || status === 'Backup busy') dispatchBackup();
+                        if (realtimeDisconnected || status === 'Backup busy') dispatchBackup('capture_final_while_disconnected_or_busy');
                         else if (supervisor.hasPendingExternalHistory()) {
                             diagnostic('history-sync-fallback', {
                                 ledgerRevision: supervisor.getPendingHistoryRevision(),
                                 route: supervisor.current?.id ?? 'none', outcome: 'writer_before_followup',
                             });
-                            dispatchBackup('writer');
+                            dispatchBackup('history_sync_pending');
                         }
                     }
                 }
