@@ -69,7 +69,7 @@ test('D20 realtime providers use the short candidate prompt and keep their turn 
             assert.ok(!prompt.includes(oldPrompt.trim()), id);
         }
         assert.equal(prompt, buildProviderInstructions(inputs, 'trimmed', id, thinkMode), id);
-        assert.ok(prompt.indexOf('Candidate profile context:') + closing.length <= 6_500, id);
+        assert.ok(prompt.indexOf('Candidate profile context:') + closing.length <= 7_000, id);
         const textProtocol = id === 'openai-realtime' || id === 'openrouter-audio';
         assert.equal(prompt.includes(`For a clarification, start with ${ASK_SENTINEL}`), textProtocol, id);
         assert.equal(prompt.includes('For a clarification, start with "Ask:"'), !textProtocol, id);
@@ -377,4 +377,16 @@ test('D21 spoken interview prompt blocks are shared once across realtime, Flux a
     assert.ok(manualPrompt.includes(SPOKEN_INTERVIEW_STYLE));
     assert.ok(manualPrompt.includes(SPOKEN_INTERVIEW_BACKGROUND));
     assert.equal(createHash('sha256').update(manualPrompt).digest('hex'), 'ee77550fd21fb4fe03501b84674a7ea8d6f420659a44c296d7eb77b28705e095');
+});
+
+test('live turn rules block meta talk, needless asks and fragment repeats on every route', () => {
+    const writer = buildLiveBrainWriterSystemPrompt('REFERENCE', false);
+    const realtime = ['gemini-live', 'openai-realtime', 'elevenlabs-realtime', 'deepgram-voice-agent', 'amazon-sonic', 'openrouter-audio']
+        .map(id => buildProviderInstructions({}, 'full', id));
+    for (const prompt of [writer, ...realtime]) {
+        assert.match(prompt, /which topic to cover next/i);
+        assert.match(prompt, /only repeats part of the question you just answered/);
+        assert.match(prompt, /\[laugh\]/);
+        assert.match(prompt, /keep exactly the same details and numbers/);
+    }
 });

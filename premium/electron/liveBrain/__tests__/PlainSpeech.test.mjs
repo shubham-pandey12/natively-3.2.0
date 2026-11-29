@@ -24,3 +24,10 @@ test('leaves code, control messages and empty text alone', () => {
     assert.equal(plainLiveSpeech('No action.'), 'No action.');
     assert.equal(plainLiveSpeech(''), '');
 });
+
+test('removes sound notes and talk about being interrupted', () => {
+    assert.equal(plainLiveSpeech('[laugh] You interrupted me. Let me finish. Horizontal scaling adds machines.'), 'Horizontal scaling adds machines.');
+    assert.equal(plainLiveSpeech('[laugh] Oh, sorry. I was waiting for you to tell me which topic. Too many indexes slow writes.'), 'Too many indexes slow writes.');
+    assert.equal(plainLiveSpeech('It worked (laughs) in the end.'), 'It worked in the end.');
+    assert.equal(plainLiveSpeech('I would let the team finish the migration first.'), 'I would let the team finish the migration first.');
+});

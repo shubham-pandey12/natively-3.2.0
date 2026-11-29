@@ -5,6 +5,11 @@
 
 const THINKING_OPENER = /^(\s*)(?:(?:so|okay|ok|well),?\s+)?(?:thinking out loud|briefly thinking|let me think(?: about (?:it|that|this))?|let me think out loud)\s*[,:.…-]*\s*/i;
 
+// Realtime voice models sometimes write sound notes ("[laugh]") into their
+// transcript and comment on being interrupted. Neither belongs in an answer.
+const STAGE_NOTE = /\s*[\[(](?:laugh(?:s|ing|ter)?|chuckles?|sighs?|smiles?|pause[sd]?|clears throat|inhales?|exhales?)[\])]\s*/gi;
+const INTERRUPTION_OPENER = /^(\s*)(?:(?:oh,?\s+)?sorry[,.!]?\s+)?(?:you interrupted me[.!]?\s*|let me (?:finish|continue)(?: my (?:point|answer))?[.!]?\s*|I was waiting for you to [^.!?]*[.!?]\s*)+/i;
+
 const REPLACEMENTS: ReadonlyArray<readonly [RegExp, string]> = [
     [/\bdove into\b/gi, 'looked into'],
     [/\bdived into\b/gi, 'looked into'],
@@ -35,7 +40,9 @@ function matchCase(source: string, replacement: string): string {
 }
 
 function plainProse(text: string, atStart: boolean): string {
-    let out = text;
+    let out = text.replace(STAGE_NOTE, (match, offset: number, whole: string) =>
+        offset === 0 || offset + match.length === whole.length ? match.match(/^\s*/)?.[0] ?? '' : ' ');
+    if (atStart) out = out.replace(INTERRUPTION_OPENER, '$1');
     if (atStart) {
         const stripped = out.replace(THINKING_OPENER, '$1');
         if (stripped.trim() && stripped !== out) {

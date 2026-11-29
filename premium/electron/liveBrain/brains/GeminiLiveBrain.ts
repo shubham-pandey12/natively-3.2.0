@@ -10,6 +10,9 @@ import type { LiveBrain, LiveBrainErrorCode, LiveBrainEvent, LiveBrainStartConte
 const ENDPOINT = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent';
 export { DEFAULT_GEMINI_LIVE_MODEL };
 export const GEMINI_AUTOMATIC_ACTIVITY_DETECTION = {
+    // Low start sensitivity: a short "mm-hmm" during an answer should not
+    // count as the interviewer starting a new turn (live test 2026-11-29).
+    startOfSpeechSensitivity: 'START_SENSITIVITY_LOW',
     endOfSpeechSensitivity: 'END_SENSITIVITY_LOW',
     silenceDurationMs: 1_300,
     prefixPaddingMs: 150,

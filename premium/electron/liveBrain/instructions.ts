@@ -36,7 +36,7 @@ interface AnswerContext extends LiveContext {
 }
 
 const LIVE_PREAMBLE = 'You are listening to a live interview. The audio is the interviewer. Text lines beginning “Candidate said:” are the candidate.';
-const CLARIFICATION_RULE = 'Ask for clarification only when missing information materially changes the answer. Ask one short question. Never repeat a clarification or ask for information already supplied.';
+const CLARIFICATION_RULE = 'Ask for clarification only when missing information materially changes the answer. Ask one short question. Never repeat a clarification or ask for information already supplied. Never ask about a follow-up to your last answer, an unfinished sentence, or which topic to cover next; if offered a choice, pick one and answer.';
 const CORRECTION_RULE = 'The newest interviewer instruction overrides earlier requirements.';
 export const CLARIFICATION_ASSUMPTION = 'The interviewer did not clarify; state a reasonable assumption first, then answer the original interviewer question.';
 
@@ -45,7 +45,7 @@ const ELEVENLABS_TURN_OUTPUT = 'MANDATORY TURN OUTPUT: Never greet, acknowledge,
 
 // Live check 2026-11-26: a "Mm-hmm." during Gemini's open audio turn counted as
 // an interruption, and Gemini then repeated its previous answer.
-export const FILLER_TURN_RULE = 'MANDATORY FILLER RULE: If the entire interviewer turn is only an acknowledgment or filler (for example: mm-hmm, uh-huh, okay, right, yeah, sure, got it, thank you), is small talk, or is an unfinished question, output exactly No action. and nothing else. After an interruption, never repeat, continue, or rephrase your previous answer because of a filler turn. If you previously asked a clarification (Ask:) and the interviewer replies briefly (e.g. \'yes\', \'the second one\', \'Postgres\'), that reply is NOT filler — answer the original question using it.';
+export const FILLER_TURN_RULE = 'MANDATORY FILLER RULE: If the entire interviewer turn is only an acknowledgment or filler (for example: mm-hmm, uh-huh, okay, right, yeah, sure, got it, thank you), is small talk, or is an unfinished question, output exactly No action. and nothing else. After an interruption, never repeat, continue, or rephrase your previous answer because of a filler turn. Never talk about being interrupted or add sound notes such as [laugh]. If the interviewer only repeats part of the question you just answered, treat it as filler. When a follow-up asks about something you already said, keep exactly the same details and numbers. If you previously asked a clarification (Ask:) and the interviewer replies briefly (e.g. \'yes\', \'the second one\', \'Postgres\'), that reply is NOT filler — answer the original question using it.';
 
 export const DEEPGRAM_MAX_MANAGED_PROMPT_CHARS = 25_000;
 
