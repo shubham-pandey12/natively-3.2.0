@@ -76,6 +76,10 @@ export interface NotebookSnapshot {
     constraints: string[];
     clarifications: { asked: string; answer: string | null }[];
     decisions: string[];
+    /** Concrete details the candidate's own answers already stated (numbers,
+     *  names, actions). Kept apart from the rolling window so a later
+     *  follow-up never contradicts them. */
+    commitments?: string[];
     answered: string[];
     summary: string;
     updatedAt: number;

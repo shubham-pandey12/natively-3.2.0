@@ -182,3 +182,37 @@ test('bounded notebook updates without waiting for the fast model and clears pen
     assert.deepEqual(notebook.snapshot(), emptyNotebook());
     assert.equal(notebook.renderNotebook(), '');
 });
+
+test('details from the candidate answers survive many later turns and render first', () => {
+    let at = 1_000;
+    const notebook = new InterviewNotebook({ now: () => at });
+    const record = (role, text) => notebook.record({ role, text, at: at++ });
+    record('interviewer', 'Tell me about a time you handled a production issue?');
+    record('assistant', 'At my last company the deal page took ten seconds. I created a composite index on brand ID and deal date. Response time dropped to under 200 milliseconds. It was a stressful week.');
+    for (let i = 0; i < 30; i++) {
+        record('interviewer', `Follow-up question number ${i}?`);
+        record('assistant', 'That depends on the context.');
+    }
+    const snapshot = notebook.snapshot();
+    assert.ok(snapshot.commitments.includes('I created a composite index on brand ID and deal date.'));
+    assert.ok(snapshot.commitments.includes('Response time dropped to under 200 milliseconds.'));
+    assert.ok(!snapshot.commitments.includes('It was a stressful week.'));
+    assert.ok(!snapshot.answered.includes('Tell me about a time you handled a production issue?'), 'rolling window moved on');
+    const text = notebook.renderNotebook();
+    assert.match(text, /Details you already said \(keep them exactly the same\): .*composite index/);
+    assert.ok(text.indexOf('Details you already said') < text.indexOf('Answered'));
+});
+
+test('clarification asks never become commitments and the list stays bounded', () => {
+    let at = 1_000;
+    const notebook = new InterviewNotebook({ now: () => at });
+    notebook.record({ role: 'assistant', text: 'Should I assume 10,000 users per second?', at: at++ }, true);
+    assert.deepEqual(notebook.snapshot().commitments, []);
+    for (let i = 0; i < 60; i++) {
+        notebook.record({ role: 'assistant', text: `I added cache layer ${i} and cut latency by ${i} percent ${'x'.repeat(100)}.`, at: at++ });
+    }
+    const commitments = notebook.snapshot().commitments;
+    assert.ok(commitments.length <= 24);
+    assert.ok(commitments.reduce((total, item) => total + item.length + 3, 0) <= 1_500);
+    assert.match(commitments.at(-1), /layer 59/);
+});

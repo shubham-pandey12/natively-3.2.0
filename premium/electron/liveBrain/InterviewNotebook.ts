@@ -16,12 +16,17 @@ const HISTORY_START = '<meeting_history>';
 const HISTORY_END = '</meeting_history>';
 const CONSTRAINT = /^(?:no|avoid)\b|\b(?:must|cannot|can['’]t|do not|never|only|not allowed|without|no longer|instead|actually|at (?:least|most)|require[ds]?)\b/iu;
 const REQUIREMENT = /^(?:design|describe|explain|tell me|walk me through|use|assume)\b|\b(?:needs? to|has to|have to|should)\b/iu;
+// A sentence in the candidate's own answer that states something checkable:
+// a number or unit, or a first-person action. Kept so follow-ups stay consistent.
+const ANSWER_DETAIL = /\d|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|billion|percent)\b|\b(?:I|we)\s+(?:added|created|chose|used|built|removed|changed|designed|migrated|moved|set up|switched|introduced|wrote|implemented|deployed|replaced|split|cached|indexed)\b/iu;
+const MAX_COMMITMENTS = 24;
+const MAX_COMMITMENT_CHARS = 1_500;
 const CANDIDATE_COMMITMENT = /\b(?:I|we)(?:['’](?:d|ll)|\s+(?:would|will|plan to|chose|selected|(?:agreed|decided) (?:to|on)))\b/iu;
 
 export function emptyNotebook(): NotebookSnapshot {
     return {
         topics: [], currentTopic: null, requirements: [], constraints: [],
-        clarifications: [], decisions: [], answered: [], summary: '', updatedAt: 0,
+        clarifications: [], decisions: [], commitments: [], answered: [], summary: '', updatedAt: 0,
     };
 }
 
@@ -38,6 +43,14 @@ function append(items: string[], text: string): string[] {
 function appendConstraint(items: string[], text: string): string[] {
     const entry = truncate(text, 170);
     return [...items.filter(item => item !== entry), entry].slice(-24);
+}
+
+function appendCommitment(items: readonly string[], text: string): string[] {
+    const entry = truncate(text.trim(), 170);
+    const next = [...items.filter(item => item !== entry), entry].slice(-MAX_COMMITMENTS);
+    let chars = next.reduce((total, item) => total + item.length + 3, 0);
+    while (next.length > 1 && chars > MAX_COMMITMENT_CHARS) chars -= next.shift()!.length + 3;
+    return next;
 }
 
 function sentences(text: string): string[] {
@@ -84,6 +97,7 @@ export function renderNotebook(notebook: NotebookSnapshot): string {
         }
     };
     section('Current topic', notebook.currentTopic ? [notebook.currentTopic] : []);
+    section('Details you already said (keep them exactly the same)', notebook.commitments ?? []);
     section('Interviewer constraints, oldest to newest', notebook.constraints);
     section('Clarifications', notebook.clarifications.map(({ asked, answer }) => `${asked} → ${answer ?? 'Open'}`));
     section('Earlier context', notebook.summary ? [notebook.summary] : []);
@@ -216,8 +230,13 @@ export class InterviewNotebook {
         } else if (turn.role === 'assistant') {
             if (clarification) {
                 this.state.clarifications = [...this.state.clarifications, { asked: truncate(text, 150), answer: null }].slice(-4);
-            } else if (this.latestQuestion) {
-                this.state.answered = append(this.state.answered, this.latestQuestion);
+            } else {
+                if (this.latestQuestion) this.state.answered = append(this.state.answered, this.latestQuestion);
+                for (const sentence of sentences(text)) {
+                    if (!/[?？]$/u.test(sentence) && ANSWER_DETAIL.test(sentence)) {
+                        this.state.commitments = appendCommitment(this.state.commitments ?? [], sentence);
+                    }
+                }
             }
         }
         if (!this.rebuildingLedger && (this.working || turn.role === 'assistant' || (turn.role === 'interviewer' && !interviewerFiller && CONSTRAINT.test(text)))) {
