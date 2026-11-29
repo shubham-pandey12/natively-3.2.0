@@ -20,6 +20,14 @@ export const GEMINI_AUTOMATIC_ACTIVITY_DETECTION = {
 const BACKOFF_MS = [500, 1_000, 2_000, 4_000];
 const AUDIO_CHUNK_BYTES = 3_200; // 100 ms at 16 kHz mono PCM16.
 const AUDIO_BUFFER_BYTES = AUDIO_CHUNK_BYTES * 20;
+// Audio heard while reconnecting after a failure is kept and replayed when the
+// session is back (ARCHITECTURE §9: up to 10 s). Separate from the socket
+// socket backpressure limit below.
+const RECONNECT_BUFFER_BYTES = AUDIO_CHUNK_BYTES * 100;
+// A stalled socket fails the session. 1 MiB, like the OpenAI/ElevenLabs brain:
+// a 10 s replay after a reconnect or rollover is about 430 KB of base64 JSON
+// sent at once and must not trip it (the old 256 KB limit could).
+const SEND_BACKPRESSURE_BYTES = 1024 * 1024;
 // Last 10 s of interviewer audio (ARCHITECTURE §9). Replayed into the new
 // session when a server deadline forces a rollover mid-question, so the
 // question is not lost with the old socket.
@@ -125,7 +133,7 @@ export class GeminiLiveBrain implements LiveBrain {
     private lifecycleGeneration = 0;
     private bufferedAudio: Buffer[] = [];
     private bufferedBytes = 0;
-    private bufferLimit = AUDIO_BUFFER_BYTES;
+    private bufferLimit = RECONNECT_BUFFER_BYTES;
     private recentAudio: Buffer[] = [];
     private recentBytes = 0;
     private bufferedCandidate: string[] = [];
@@ -299,7 +307,7 @@ export class GeminiLiveBrain implements LiveBrain {
             const audio = this.bufferedAudio;
             this.bufferedAudio = [];
             this.bufferedBytes = 0;
-            this.bufferLimit = AUDIO_BUFFER_BYTES;
+            this.bufferLimit = RECONNECT_BUFFER_BYTES;
             // A reconnect resumes from the last resumable checkpoint, which
             // cannot contain the previous socket's in-flight generation.
             this.providerTurnActive = false;
@@ -507,7 +515,7 @@ export class GeminiLiveBrain implements LiveBrain {
     private send(message: object): void {
         const socket = this.socket;
         if (socket?.readyState !== WebSocket.OPEN) return;
-        if (socket.bufferedAmount > AUDIO_BUFFER_BYTES * 4) { this.fail('network'); return; }
+        if (socket.bufferedAmount > SEND_BACKPRESSURE_BYTES) { this.fail('network'); return; }
         socket.send(JSON.stringify(message), error => { if (error && this.socket === socket) this.fail('network'); });
     }
 
@@ -614,7 +622,7 @@ export class GeminiLiveBrain implements LiveBrain {
         this.disconnect(graceful);
         this.bufferedAudio = [];
         this.bufferedBytes = 0;
-        this.bufferLimit = AUDIO_BUFFER_BYTES;
+        this.bufferLimit = RECONNECT_BUFFER_BYTES;
         this.recentAudio = [];
         this.recentBytes = 0;
         this.bufferedCandidate = [];

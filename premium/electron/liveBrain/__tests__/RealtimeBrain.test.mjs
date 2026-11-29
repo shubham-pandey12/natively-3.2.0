@@ -389,3 +389,46 @@ test('OpenAI connects speech boundaries and transcript deltas/finals by input it
     assert.deepEqual(events.filter(event => event.type === 'interviewer_transcript').map(event => event.text),
         ['First', 'First question?', 'First question?']);
 });
+
+// Realtime review group 2 (2026-11-30).
+test('a request error on an open socket keeps the session; account errors still end it', async t => {
+    const { brain, connections, events } = await rig(t, 'openai-realtime');
+    await brain.start(testContext());
+    const { socket } = connections[0];
+    send(socket, 'error', { error: { code: 'conversation_already_has_active_response', type: 'invalid_request_error', message: 'busy' } });
+    await delay(30);
+    assert.equal(events.some(event => event.type === 'error'), false);
+    created(socket, 'r1');
+    send(socket, 'response.output_text.delta', { response_id: 'r1', delta: 'Still alive.' });
+    done(socket, 'r1');
+    await until(() => events.find(event => event.type === 'response_done' && event.status === 'completed'));
+    assert.equal(connections.length, 1);
+});
+
+test('the assumption answer is not requested while the provider is about to answer', async t => {
+    const { brain, connections } = await rig(t, 'openai-realtime');
+    await brain.start(testContext());
+    const { socket, messages } = connections[0];
+    send(socket, 'input_audio_buffer.speech_started');
+    send(socket, 'input_audio_buffer.speech_stopped');
+    await delay(30);
+    brain.requestClarificationAnswer();
+    await delay(30);
+    assert.equal(messages.filter(message => message.type === 'response.create').length, 0);
+    created(socket, 'r1');
+    done(socket, 'r1');
+    await delay(30);
+    brain.requestClarificationAnswer();
+    await until(() => messages.find(message => message.type === 'response.create'));
+});
+
+test('interviewer audio heard during a reconnect is replayed into the new session', async t => {
+    const { brain, connections, events } = await rig(t, 'openai-realtime', { backoffMs: [40] });
+    await brain.start(testContext());
+    connections[0].socket.terminate();
+    await until(() => events.find(event => event.type === 'error' && !event.fatal));
+    brain.pushInterviewerAudio(new Int16Array(1600).fill(777), 16000);
+    await until(() => events.filter(event => event.type === 'status' && event.status === 'ready').length === 2);
+    const append = await until(() => connections[1]?.messages.find(message => message.type === 'input_audio_buffer.append'));
+    assert.equal(Buffer.from(append.audio, 'base64').readInt16LE(0), 777);
+});

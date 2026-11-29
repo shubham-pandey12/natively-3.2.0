@@ -15,6 +15,10 @@ const KEY_CHECK_MS = 5_000;
 // The supervisor's 6 s watchdog is off for OpenRouter (a whole HTTP reply often
 // takes longer), so a request that never starts streaming fails here instead.
 const FIRST_CHUNK_MS = 12_000;
+// A long answer can stream for well over 25 s. Abort only when the stream
+// stalls (no chunk for STALL_MS), with an outer limit as a last guard.
+const STALL_MS = 15_000;
+const MAX_ANSWER_MS = 120_000;
 const RETRYABLE = new Set<LiveBrainErrorCode>(['network', 'rate_limited', 'protocol']);
 const TRANSCRIPT_LIMIT = 4_000;
 const PROTOCOL = 'For the supplied interviewer audio, put "Transcript: " followed by the verbatim spoken words on one line. '
@@ -251,7 +255,8 @@ export class OpenRouterAudioBrain implements LiveBrain {
     ): Promise<void> {
         const request: NonNullable<typeof this.request> = { controller: new AbortController() };
         this.request = request;
-        const timeout = setTimeout(() => request.controller.abort(), 25_000);
+        const timeout = setTimeout(() => request.controller.abort(), MAX_ANSWER_MS);
+        let stall: ReturnType<typeof setTimeout> | undefined;
         let firstChunk: ReturnType<typeof setTimeout> | undefined = setTimeout(() => request.controller.abort(), FIRST_CHUNK_MS);
         let transcriptHeader = '';
         let transcript: string | undefined = pcm ? undefined : '';
@@ -272,6 +277,8 @@ export class OpenRouterAudioBrain implements LiveBrain {
                 if (this.request !== request) return;
                 clearTimeout(firstChunk);
                 firstChunk = undefined;
+                clearTimeout(stall);
+                stall = setTimeout(() => request.controller.abort(), STALL_MS);
                 this.emit({ type: 'provider_response_progress' });
                 const choice = chunk.choices[0];
                 if (choice?.finish_reason === 'stop') finished = true;
@@ -325,16 +332,22 @@ export class OpenRouterAudioBrain implements LiveBrain {
                 console.warn('[LiveBrain:openrouter] retrying turn', { code });
                 clearTimeout(timeout);
                 clearTimeout(firstChunk);
+                clearTimeout(stall);
                 await new Promise(resolve => { this.retryTimer = setTimeout(resolve, code === 'rate_limited' ? 1_000 : 250); });
                 if (this.context === context && !this.request && !this.speech) {
                     return this.answer(pcm, context, speech, true);
                 }
                 return;
             }
+            // An answer that already started must still end, or its row stays open.
+            if (request.responseId) {
+                this.emit({ type: 'response_done', responseId: request.responseId, status: 'failed', ...(answer ? { finalText: answer } : {}) });
+            }
             this.emit({ type: 'error', code, fatal: true });
         } finally {
             clearTimeout(timeout);
             clearTimeout(firstChunk);
+            clearTimeout(stall);
         }
     }
 

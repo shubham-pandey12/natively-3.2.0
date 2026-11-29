@@ -44,6 +44,10 @@ interface WireEvent {
 
 const FRAME_BYTES = SEND_THRESHOLD_SAMPLES * 2;
 const BYTES_PER_MS = WS_SAMPLE_RATE * 2 / 1_000;
+// §9: interviewer audio heard while the session is connecting or reconnecting
+// is kept (newest 10 s) and replayed once it is ready, so a question asked
+// during a reconnect is not lost.
+const REPLAY_BYTES = Math.round(BYTES_PER_MS * 10_000);
 const SILENCE_FILL_AFTER_MS = 300;
 const MAX_RETRIES = 3;
 const READY_RESET_MS = 30_000;
@@ -84,8 +88,12 @@ export class RealtimeBrain implements LiveBrain {
     private sequence = 0;
     private readonly inputTranscripts = new Map<string, string>();
     private response?: { providerId: string; visibleId?: string };
+    // Server VAD starts a response right after speech stops; until it is
+    // created, a second response.create is rejected by the provider.
+    private awaitingResponseSince?: number;
     private readonly finishedResponses = new Set<string>();
     private audio = Buffer.alloc(0);
+    private replay = Buffer.alloc(0);
     private audioThrough = 0;
     private backpressureSince?: number;
     private backpressureLogged = false;
@@ -120,9 +128,16 @@ export class RealtimeBrain implements LiveBrain {
     }
 
     pushInterviewerAudio(pcm: Int16Array, sampleRate: number): void {
-        if (!this.ready || !pcm.length || !Number.isFinite(sampleRate) || sampleRate <= 0) return;
+        if (!this.context || !pcm.length || !Number.isFinite(sampleRate) || sampleRate <= 0) return;
         const input = Buffer.from(pcm.buffer, pcm.byteOffset, pcm.byteLength);
-        this.enqueueAudio(resampleRealtimePcm16(input, sampleRate, 1, WS_SAMPLE_RATE));
+        const resampled = resampleRealtimePcm16(input, sampleRate, 1, WS_SAMPLE_RATE);
+        if (!this.ready) {
+            const kept = Buffer.concat([this.replay, resampled]);
+            const start = Math.max(0, kept.length - REPLAY_BYTES);
+            this.replay = Buffer.from(kept.subarray(start - (start % 2)));
+            return;
+        }
+        this.enqueueAudio(resampled);
     }
 
     addCandidateText(text: string): void {
@@ -137,7 +152,8 @@ export class RealtimeBrain implements LiveBrain {
     }
 
     requestClarificationAnswer(): void {
-        if (!this.ready || this.speaking || this.response) return;
+        if (!this.ready || this.speaking || this.response
+            || (this.awaitingResponseSince !== undefined && Date.now() - this.awaitingResponseSince < 3_000)) return;
         if (this.addContext(CLARIFICATION_ASSUMPTION)) this.send({ type: 'response.create' });
     }
 
@@ -243,7 +259,16 @@ export class RealtimeBrain implements LiveBrain {
         if (event.type === 'error') {
             // Server VAD can beat our own cancel to the provider's response.
             if (event.error?.code === 'response_cancel_not_active') return;
-            this.handleFailure(this.classifyError(event.error));
+            // An error event on an open socket rejects one request (for example
+            // conversation_already_has_active_response); the session is still
+            // alive, and a real failure closes the socket. Only account, quota,
+            // rate and model errors end the session here.
+            const code = this.classifyError(event.error);
+            if (code === 'protocol') {
+                console.warn(`[LiveBrain:${this.id}] provider rejected a request`, { code: event.error?.code, type: event.error?.type });
+                return;
+            }
+            this.handleFailure(code);
             return;
         }
         if (!this.ready) {
@@ -268,6 +293,7 @@ export class RealtimeBrain implements LiveBrain {
                 break;
             case 'input_audio_buffer.speech_stopped':
                 this.speaking = false;
+                this.awaitingResponseSince = Date.now();
                 this.emit({ type: 'interviewer_speech_stopped', at, ...item });
                 break;
             case 'conversation.item.input_audio_transcription.delta': {
@@ -285,6 +311,7 @@ export class RealtimeBrain implements LiveBrain {
                 }
                 break;
             case 'response.created':
+                this.awaitingResponseSince = undefined;
                 if (typeof event.response?.id === 'string' && event.response.id !== this.response?.providerId
                     && !this.finishedResponses.has(event.response.id)) {
                     this.cancelResponse();
@@ -298,6 +325,7 @@ export class RealtimeBrain implements LiveBrain {
                 if ((event.type === 'response.output_text.delta') === (this.provider.output === 'text')) this.handleDelta(event, at);
                 break;
             case 'response.done':
+                this.awaitingResponseSince = undefined;
                 this.handleDone(event);
                 break;
         }
@@ -344,6 +372,11 @@ export class RealtimeBrain implements LiveBrain {
                 this.enqueueAudio(Buffer.alloc(FRAME_BYTES - this.audio.length));
             }
         }, 100);
+        if (this.replay.length) {
+            const replay = this.replay;
+            this.replay = Buffer.alloc(0);
+            this.enqueueAudio(replay);
+        }
         this.startup?.resolve();
         this.startup = undefined;
         this.emit({ type: 'status', status: 'ready' });
@@ -436,6 +469,7 @@ export class RealtimeBrain implements LiveBrain {
     private dispose(error: Error): void {
         this.context?.signal.removeEventListener('abort', this.onAbort);
         this.context = undefined;
+        this.replay = Buffer.alloc(0);
         clearTimeout(this.retryTimer);
         this.closeSocket();
         this.startup?.reject(error);

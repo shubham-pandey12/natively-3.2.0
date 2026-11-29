@@ -179,3 +179,57 @@ test('OpenRouter records the interviewer transcript once when a turn is retried'
     assert.equal(calls, 2);
     assert.deepEqual(events.filter(event => event.type === 'interviewer_transcript').map(event => event.text), ['How do you scale it?']);
 });
+
+// Realtime review group 2 (2026-11-30): a fixed 25 s cap cut off long answers
+// and left the started answer without an end.
+function sse(event) { return new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`); }
+const chunk = content => sse({ choices: [{ delta: { content }, finish_reason: null }] });
+
+test('OpenRouter keeps streaming an answer past 25 s while chunks keep arriving', { timeout: 5_000 }, async t => {
+    let controller;
+    let requested;
+    const firstRequest = new Promise(resolve => { requested = resolve; });
+    const { brain, events, waitFor } = await start(t, async () => {
+        requested();
+        return new Response(new ReadableStream({ start(c) { controller = c; } }));
+    });
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    brain.pushInterviewerAudio(new Int16Array(3_200).fill(600), 16_000);
+    t.mock.timers.tick(900); // end of speech
+    await firstRequest;
+    const finished = waitFor('response_done');
+    const settle = () => new Promise(resolve => setImmediate(resolve));
+    controller.enqueue(chunk('Transcript: Walk me through it.\nFirst part.'));
+    await settle(); await settle();
+    for (let i = 0; i < 4; i++) { // 4 x 10 s = 40 s of streaming
+        t.mock.timers.tick(10_000);
+        controller.enqueue(chunk(` Part ${i}.`));
+        await settle(); await settle();
+    }
+    controller.enqueue(sse({ choices: [{ delta: {}, finish_reason: 'stop' }] }));
+    controller.close();
+    const done = await finished;
+    assert.equal(done.status, 'completed');
+    assert.equal(events.some(event => event.type === 'error'), false);
+    assert.match(done.finalText, /Part 3\./);
+});
+
+test('OpenRouter ends an answer that already started when the stream fails', { timeout: 5_000 }, async t => {
+    let controller;
+    let requested;
+    const firstRequest = new Promise(resolve => { requested = resolve; });
+    const { brain, events, waitFor } = await start(t, async () => {
+        requested();
+        return new Response(new ReadableStream({ start(c) { controller = c; } }));
+    });
+    brain.pushInterviewerAudio(new Int16Array(3_200).fill(600), 16_000);
+    await firstRequest;
+    const finished = waitFor('response_done');
+    controller.enqueue(chunk('Transcript: Design a cache.\nI would start with'));
+    await new Promise(resolve => setTimeout(resolve, 20));
+    controller.error(new Error('socket hang up'));
+    const done = await finished;
+    assert.equal(done.status, 'failed');
+    assert.equal(done.finalText, 'I would start with');
+    assert.ok(events.findIndex(event => event.type === 'response_done') < events.findIndex(event => event.type === 'error'));
+});

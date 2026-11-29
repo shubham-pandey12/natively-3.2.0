@@ -18,6 +18,9 @@ export const DEEPGRAM_VOICE_AGENT_ENDPOINT = 'wss://agent.deepgram.com/v1/agent/
 export const DEEPGRAM_SAMPLE_RATE = 16_000;
 export const DEEPGRAM_FRAME_SAMPLES = 320; // 20 ms at 16 kHz mono
 export const DEEPGRAM_FRAME_BYTES = DEEPGRAM_FRAME_SAMPLES * 2; // 640 bytes
+// §9: audio heard while the agent is connecting or reconnecting is kept
+// (newest 10 s) and replayed once the agent is ready again.
+const DEEPGRAM_REPLAY_BYTES = DEEPGRAM_SAMPLE_RATE * 2 * 10;
 const DEEPGRAM_BYTES_PER_MS = DEEPGRAM_SAMPLE_RATE * 2 / 1_000; // 32 bytes/ms
 const SILENCE_FILL_AFTER_MS = 300;
 const SILENCE_FILL_INTERVAL_MS = 100;
@@ -198,6 +201,7 @@ export class DeepgramVoiceAgentBrain implements LiveBrain {
     // opens when the agent starts speaking, or shortly after the next user turn.
     private boundaryTimer?: ReturnType<typeof setTimeout>;
     private audio = Buffer.alloc(0);
+    private replay = Buffer.alloc(0);
     private audioThrough = 0;
     private lastBinarySentAt = 0;
     private readonly backpressure = new SocketBackpressureTracker(this.id);
@@ -243,9 +247,16 @@ export class DeepgramVoiceAgentBrain implements LiveBrain {
     }
 
     pushInterviewerAudio(pcm: Int16Array, sampleRate: number): void {
-        if (!this.ready || !pcm.length || !Number.isFinite(sampleRate) || sampleRate <= 0) return;
+        if (!this.context || !pcm.length || !Number.isFinite(sampleRate) || sampleRate <= 0) return;
         const input = Buffer.from(pcm.buffer, pcm.byteOffset, pcm.byteLength);
-        this.enqueueAudio(resampleRealtimePcm16(input, sampleRate, 1, DEEPGRAM_SAMPLE_RATE));
+        const resampled = resampleRealtimePcm16(input, sampleRate, 1, DEEPGRAM_SAMPLE_RATE);
+        if (!this.ready) {
+            const kept = Buffer.concat([this.replay, resampled]);
+            const start = Math.max(0, kept.length - DEEPGRAM_REPLAY_BYTES);
+            this.replay = Buffer.from(kept.subarray(start - (start % 2)));
+            return;
+        }
+        this.enqueueAudio(resampled);
     }
 
     /** Deepgram Voice Agent cannot inject silent turns mid-session; BrainSupervisor persists this in InterviewNotebook. */
@@ -571,6 +582,11 @@ export class DeepgramVoiceAgentBrain implements LiveBrain {
             }
         }, KEEPALIVE_INTERVAL_MS);
         this.audioTimer = setInterval(() => this.fillSparseSilence(), SILENCE_FILL_INTERVAL_MS);
+        if (this.replay.length) {
+            const replay = this.replay;
+            this.replay = Buffer.alloc(0);
+            this.enqueueAudio(replay);
+        }
         const startup = this.startup;
         this.emit({ type: 'status', status: 'ready' });
         if (this.context !== context || this.socket !== socket) return;
@@ -693,6 +709,7 @@ export class DeepgramVoiceAgentBrain implements LiveBrain {
     private dispose(error: Error): void {
         const context = this.context;
         this.context = undefined;
+        this.replay = Buffer.alloc(0);
         this.ready = false;
         this.speaking = false;
         this.activeResponseId = undefined;
