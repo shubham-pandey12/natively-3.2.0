@@ -654,6 +654,7 @@ function inspectConfig(settings: SettingsManager, credentials: CredentialsReader
     });
     const savedEffort = settings.get('liveBrainReasoningEffort')?.[provider];
     const reasoningEffort = resolveEffectiveLiveBrainReasoningEffort(savedEffort, supportedReasoningEfforts);
+    const reasoningEffortDefaulted = reasoningEffort === 'low' && savedEffort !== 'low';
     return {
         keyIsWellFormed,
         usableKey: keyIsWellFormed ? key : undefined,
@@ -670,6 +671,7 @@ function inspectConfig(settings: SettingsManager, credentials: CredentialsReader
             model: effectiveModel,
             promptVariant,
             reasoningEffort,
+            reasoningEffortDefaulted,
             supportedReasoningEfforts,
             ...(deepgramInfo ? { deepgram: deepgramInfo.ui } : {}),
             ...(fluxAiRoute ? { fluxAiRoute } : {}),
@@ -988,8 +990,9 @@ export function registerLiveBrainSettingsIpc(
                             return { success: false, error: 'Select a supported reasoning effort for this model.' };
                         }
                         const nextEfforts = { ...(st.get('liveBrainReasoningEffort') ?? {}) };
-                        if (options.reasoningEffort === 'default') delete nextEfforts[options.provider];
-                        else nextEfforts[options.provider] = options.reasoningEffort;
+                        // Persist Provider default explicitly so it remains distinct
+                        // from an untouched setting, which now defaults to low when supported.
+                        nextEfforts[options.provider] = options.reasoningEffort;
                         change.liveBrainReasoningEffort = nextEfforts;
                         handled = true;
                     }

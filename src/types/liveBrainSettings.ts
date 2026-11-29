@@ -84,6 +84,8 @@ export interface LiveBrainConfig {
     model: string;
     promptVariant: LiveBrainPromptVariant | null;
     reasoningEffort?: LiveBrainReasoningEffort;
+    /** True when the effective effort is the automatic default, rather than a saved choice. */
+    reasoningEffortDefaulted?: boolean;
     supportedReasoningEfforts?: readonly LiveBrainExplicitReasoningEffort[];
     deepgram?: DeepgramSettingsConfig;
     fluxAiRoute?: FluxAiRouteStatus;

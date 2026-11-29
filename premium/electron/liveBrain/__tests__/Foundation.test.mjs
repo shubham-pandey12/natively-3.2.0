@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { test } from 'node:test';
 
@@ -8,6 +9,7 @@ const load = (name) => require(`${dist}premium/electron/liveBrain/${name}.js`);
 const { createResponseParser, NO_ACTION_SENTINEL, ASK_SENTINEL } = load('responseParser');
 const { DECIDE_TURN_TOOL, toGeminiDecideTurnTool, parseDecideTurnArgs } = load('decideTurnTool');
 const { buildDeciderInstructions, buildAnswerInstructions, buildDeepgramInstructions, buildProviderInstructions, FILLER_TURN_RULE } = load('instructions');
+const { DEEPGRAM_MAX_MANAGED_PROMPT_CHARS } = load('instructions');
 const { createLiveBrain } = load('index');
 const { FakeLiveBrain } = load('__tests__/FakeLiveBrain');
 const {
@@ -17,13 +19,17 @@ const {
     MODE_TECHNICAL_INTERVIEW_PROMPT,
     SHARED_CODING_RULES,
 } = require(`${dist}electron/llm/prompts.js`);
+const { LIVE_ANSWER_SHAPES } = require(`${dist}electron/llm/liveAnswerShapes.js`);
+const { buildLiveBrainWriterSystemPrompt } = require(`${dist}electron/llm/liveBrainWriterPrompt.js`);
 
 const kind = (value) => ({ type: 'kind', kind: value });
 const text = (value) => ({ type: 'text', text: value });
 
 test('D20 realtime providers use the short candidate prompt and keep their turn protocol', () => {
+    assert.ok(LIVE_ANSWER_SHAPES.length <= 1_200);
+    assert.doesNotMatch(LIVE_ANSWER_SHAPES, /\n#/);
     const providers = [
-        ['gemini-live'], ['openai-realtime'], ['elevenlabs-realtime'], ['amazon-sonic'],
+        ['gemini-live'], ['openai-realtime'], ['elevenlabs-realtime'], ['amazon-sonic'], ['openrouter-audio'],
         ['deepgram-voice-agent', 'managed'], ['deepgram-voice-agent', 'byo'],
     ];
     const role = "You are the candidate in a live job interview. You hear the interviewer. Text lines beginning 'Candidate said:' are things you already said. Say exactly what you would say out loud next, as yourself, in first person.";
@@ -37,6 +43,7 @@ test('D20 realtime providers use the short candidate prompt and keep their turn 
         // No hardcoded example answers: the model follows instructions only.
         assert.doesNotMatch(prompt, /Examples of tone|→/);
         assert.match(prompt, /simple Indian English/);
+        assert.ok(prompt.includes(LIVE_ANSWER_SHAPES), id);
         assert.match(prompt, /Never announce your thinking/);
         assert.match(prompt, /Base every story on your own work/);
         assert.match(prompt, /Start with one natural line that sets the scene in your own words/);
@@ -54,13 +61,15 @@ test('D20 realtime providers use the short candidate prompt and keep their turn 
         assert.match(prompt, /The newest interviewer instruction overrides earlier requirements/);
         assert.doesNotMatch(prompt, /Only claim experience supported by the candidate's résumé or profile/);
         assert.ok(prompt.includes(FILLER_TURN_RULE), id);
+        assert.match(prompt, /If an earlier instruction conflicts with this live turn protocol, follow the live turn protocol\./, id);
         for (const oldPrompt of [UNIVERSAL_WHAT_TO_ANSWER_PROMPT, MODE_TECHNICAL_INTERVIEW_PROMPT, HUMAN_SPOKEN_ANSWER_CONTRACT, inputs.modePrompt]) {
             assert.ok(!prompt.includes(oldPrompt.trim()), id);
         }
         assert.equal(prompt, buildProviderInstructions(inputs, 'trimmed', id, thinkMode), id);
         assert.ok(prompt.indexOf('Candidate profile context:') + closing.length <= 6_500, id);
-        assert.equal(prompt.includes(`For a clarification, start with ${ASK_SENTINEL}`), id === 'openai-realtime', id);
-        assert.equal(prompt.includes('For a clarification, start with "Ask:"'), id !== 'openai-realtime', id);
+        const textProtocol = id === 'openai-realtime' || id === 'openrouter-audio';
+        assert.equal(prompt.includes(`For a clarification, start with ${ASK_SENTINEL}`), textProtocol, id);
+        assert.equal(prompt.includes('For a clarification, start with "Ask:"'), !textProtocol, id);
         assert.equal(prompt.includes('MANDATORY TURN OUTPUT: Never greet, acknowledge, or offer help.'), id === 'elevenlabs-realtime', id);
     }
     assert.equal(buildProviderInstructions({}, 'full', 'deepgram-flux'), '');
@@ -68,6 +77,36 @@ test('D20 realtime providers use the short candidate prompt and keep their turn 
     assert.notEqual(pipelineFull, buildProviderInstructions({ profileContext: 'Built an order queue' }, 'trimmed', 'pipeline'));
     assert.match(pipelineFull, /Build a believable answer from your real skills, tech stack and experience/);
     assert.doesNotMatch(pipelineFull, /Only claim experience supported by the candidate's résumé or profile/);
+});
+
+test('managed Deepgram keeps shared answer shapes in its bounded core', () => {
+    const warning = (message) => message;
+    const originalWarn = console.warn;
+    console.warn = warning;
+    try {
+        const prompt = buildProviderInstructions({
+            profileContext: 'Candidate profile. ' + 'P'.repeat(30_000),
+            modeContext: '<active_mode_custom_instructions>\n' + 'M'.repeat(30_000) + '\n</active_mode_custom_instructions>',
+        }, 'full', 'deepgram-voice-agent', 'managed');
+        assert.ok(prompt.length <= DEEPGRAM_MAX_MANAGED_PROMPT_CHARS);
+        assert.ok(prompt.includes(LIVE_ANSWER_SHAPES));
+        assert.ok(prompt.includes(FILLER_TURN_RULE));
+        assert.match(prompt, /For a clarification, start with "Ask:"/);
+    } finally {
+        console.warn = originalWarn;
+    }
+});
+
+test('writer uses the shared answer shapes and keeps its closing reminder last', () => {
+    const prompt = buildLiveBrainWriterSystemPrompt('grounding reference', true);
+    assert.ok(prompt.includes(LIVE_ANSWER_SHAPES));
+    assert.match(prompt, /natural spoken story/);
+    assert.doesNotMatch(prompt, /not with STAR labels/i);
+    assert.match(prompt, /Machine coding \/ low level design:[\s\S]*?Start with 1–2 sentences/);
+    assert.match(prompt, /DSA \/ coding problem:[\s\S]*?In 2–4 spoken sentences/);
+    assert.match(prompt, /SQL \/ queries:[\s\S]*?One line on the approach, then the query in a fenced sql block/);
+    assert.match(prompt, /Concept: 3–6 sentences\.[\s\S]*?Production \/ failure scenario: 4–7 sentences\.[\s\S]*?Story \/ walk-through, a past situation, an incident or a bug: 5–7 sentences\./);
+    assert.ok(prompt.endsWith('Turn rules: filler means [[NO_ACTION]]; a needed clarification starts with Ask:.'));
 });
 
 test('standing skills follow the other realtime context and empty skills are omitted', () => {
@@ -316,12 +355,13 @@ test('D21 spoken interview prompt blocks are shared once across realtime, Flux a
     const { LIVE_BRAIN_WRITER_INSTRUCTION } = require(`${dist}electron/IntelligenceEngine.js`);
     const { composeWtaSystemPrompt } = require(`${dist}electron/llm/wtaSystemPrompt.js`);
     const ctx = { modeTemplate: 'technical-interview', profileContext: 'Worked on order queues.' };
+    const manualPrompt = withSpokenInterviewRules(composeWtaSystemPrompt(null, LIVE_BRAIN_WRITER_INSTRUCTION));
     const prompts = [
         ...['gemini-live', 'openai-realtime', 'elevenlabs-realtime', 'amazon-sonic', 'deepgram-voice-agent']
             .map(id => buildProviderInstructions(ctx, 'full', id)),
         buildProviderInstructions(ctx, 'full', 'deepgram-voice-agent', 'byo'),
         buildProviderInstructions(ctx, 'full', 'pipeline'),
-        withSpokenInterviewRules(composeWtaSystemPrompt(null, LIVE_BRAIN_WRITER_INSTRUCTION)),
+        manualPrompt,
         withSpokenInterviewRules(composeWtaSystemPrompt(null, MODE_TECHNICAL_INTERVIEW_PROMPT)),
         withSpokenInterviewRules(composeWtaSystemPrompt(withSpokenInterviewRules('V3 system'), 'Legacy')),
     ];
@@ -330,4 +370,8 @@ test('D21 spoken interview prompt blocks are shared once across realtime, Flux a
         assert.equal(prompt.split(SPOKEN_INTERVIEW_BACKGROUND).length, 2);
         assert.doesNotMatch(prompt, /Only claim experience supported by the candidate's résumé/);
     }
+    assert.ok(!manualPrompt.includes(LIVE_ANSWER_SHAPES));
+    assert.ok(manualPrompt.includes(SPOKEN_INTERVIEW_STYLE));
+    assert.ok(manualPrompt.includes(SPOKEN_INTERVIEW_BACKGROUND));
+    assert.equal(createHash('sha256').update(manualPrompt).digest('hex'), '44e869e2e28f311275feaeffc8bd30862800660ab4125799abf63ce6a1559acb');
 });

@@ -603,7 +603,7 @@ test('Deepgram Voice Agent settings reuse STT key, configure managed & BYO Think
         assert.equal(errRes.error, 'internal_error');
         assert.equal(JSON.stringify(errRes).includes('secret-raw-failure'), false);
 
-        // Reasoning effort: defaults to 'default', persists per provider, rejects unsupported values,
+        // Reasoning effort: defaults to low where supported, persists per provider, rejects unsupported values,
         // resets to 'default' on incompatible model switch, and notifies draft cancellation.
         let effortChangeCount = 0;
         const effortHandlers = new Map();
@@ -625,7 +625,8 @@ test('Deepgram Voice Agent settings reuse STT key, configure managed & BYO Think
         settings.set('liveBrainProvider', 'gemini-live');
         settings.set('liveBrainGeminiModel', 'gemini-3.1-flash-live-preview');
         const geminiInitial = await invokeEffort('get-config');
-        assert.equal(geminiInitial.reasoningEffort, 'default');
+        assert.equal(geminiInitial.reasoningEffort, 'low');
+        assert.equal(geminiInitial.reasoningEffortDefaulted, true);
         assert.deepEqual(geminiInitial.supportedReasoningEfforts, ['minimal', 'low', 'medium', 'high']);
 
         assert.equal(invokeEffort('set-options', { provider: 'gemini-live', reasoningEffort: 'high' }).success, true);
@@ -637,6 +638,15 @@ test('Deepgram Voice Agent settings reuse STT key, configure managed & BYO Think
         assert.equal(invokeEffort('set-options', { provider: 'gemini-live', reasoningEffort: 'xhigh' }).success, false);
         assert.equal(invokeEffort('set-options', { provider: 'gemini-live', reasoningEffort: 'bogus' }).success, false);
 
+        // Explicit Provider default is saved distinctly from an untouched setting.
+        assert.equal(invokeEffort('set-options', { provider: 'gemini-live', reasoningEffort: 'default' }).success, true);
+        assert.equal(settings.get('liveBrainReasoningEffort')['gemini-live'], 'default');
+        const geminiExplicitDefault = await invokeEffort('get-config');
+        assert.equal(geminiExplicitDefault.reasoningEffort, 'default');
+        assert.equal(geminiExplicitDefault.reasoningEffortDefaulted, false);
+        assert.equal(require(`${compiled}liveBrainSettings.js`).resolveLiveBrainRuntime('gemini-live').reasoningEffort, undefined);
+        assert.equal(invokeEffort('set-options', { provider: 'gemini-live', reasoningEffort: 'high' }).success, true);
+
         // Switching to gemini-3.8-live (no thinking control) falls back to 'default'
         assert.equal(invokeEffort('set-options', { provider: 'gemini-live', model: 'gemini-3.8-live' }).success, true);
         const gemini38 = await invokeEffort('get-config');
@@ -647,7 +657,8 @@ test('Deepgram Voice Agent settings reuse STT key, configure managed & BYO Think
         // Switching to OpenAI Realtime persists independently
         settings.set('liveBrainProvider', 'openai-realtime');
         const openaiInitial = await invokeEffort('get-config');
-        assert.equal(openaiInitial.reasoningEffort, 'default');
+        assert.equal(openaiInitial.reasoningEffort, 'low');
+        assert.equal(openaiInitial.reasoningEffortDefaulted, true);
         assert.deepEqual(openaiInitial.supportedReasoningEfforts, ['minimal', 'low', 'medium', 'high', 'xhigh']);
         assert.equal(invokeEffort('set-options', { provider: 'openai-realtime', reasoningEffort: 'medium' }).success, true);
         assert.equal((await invokeEffort('get-config')).reasoningEffort, 'medium');

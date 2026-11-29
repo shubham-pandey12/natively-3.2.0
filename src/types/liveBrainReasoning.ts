@@ -140,8 +140,9 @@ export function resolveEffectiveLiveBrainReasoningEffort(
     saved: unknown,
     supported: readonly LiveBrainExplicitReasoningEffort[],
 ): LiveBrainReasoningEffort {
+    if (saved === 'default') return 'default';
     if (typeof saved === 'string' && supported.includes(saved as LiveBrainExplicitReasoningEffort)) {
         return saved as LiveBrainExplicitReasoningEffort;
     }
-    return 'default';
+    return supported.includes('low') ? 'low' : 'default';
 }

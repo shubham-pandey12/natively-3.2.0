@@ -373,6 +373,49 @@ Tasks:
 
 ---
 
+## Answer Quality phase — deeper, candidate-shaped answers (approved 2026-11-29)  *(≈2–3 days)*
+
+**Goal.** Live Brain answers are fast but shallow because realtime routes get only the generic spoken style, and reasoning is off by default. This phase makes every route answer like a real candidate: understand what is being tested, give the approach, always say why, and use natural STAR for stories. No new architecture, no extra model calls.
+
+**User decisions (2026-11-29).** (1) STAR is spoken naturally, never with "Situation:/Task:" labels. (2) Live Brain may loosen the D21 length limits for concept, design and debugging answers only. (3) Default reasoning effort becomes `low` where supported. Classifier routing, per-type effort, eager-draft tuning and opener + deep answer stay out of scope (later plan).
+
+### Step 1 — Shared answer shapes (prompt only)
+- New module `electron/llm/liveAnswerShapes.ts` exporting `LIVE_ANSWER_SHAPES` (target ≤ 1,200 chars). Content:
+  - Core rule: work out what the interviewer is really testing; open with your approach or direct answer in one line; never give a conclusion without the reason or trade-off.
+  - **Concept:** definition → how it works → when to use / not use → one example from your work. 3–6 sentences.
+  - **System design:** scope or assumption → approach and why → key parts → scale and failure handling → trade-off vs one alternative.
+  - **Debugging / production scenario:** most likely cause first → how you'd check it → next cause → fix → how you'd prevent it. 4–7 sentences.
+  - **STAR (behavioral, project walk-through, past incident or bug):** natural spoken order, no labels. One line on the situation; one line on what *you* had to solve and why it mattered; 2–3 lines on what *you* did ("I", not only "we") and why you chose it; one line on the result with a number, plus a short learning if it fits. 5–7 sentences.
+  - **Not STAR:** concept, design, coding, SQL, quick yes/no.
+- Wire into:
+  - Realtime: `buildLiveCandidateInstructions` in `premium/electron/liveBrain/instructions.ts`, after `SPOKEN_INTERVIEW_BACKGROUND`. Must still fit `DEEPGRAM_MAX_MANAGED_PROMPT_CHARS` (core rules are never trimmed).
+  - Flux writer: `electron/llm/liveBrainWriterPrompt.ts`. Replace the overlapping per-type blocks (behavioral, project, concept, production scenario) with the shared shapes so both routes say the same thing. Remove "not with STAR labels" wording conflicts; keep the natural-STAR rule. Coding, LLD, SQL and system-design formats stay as they are.
+  - Length table (lines ~120–125): concept 3–6, scenario 4–7, story 5–7; quick follow-ups stay 2–3. Explicit length requests from the interviewer still win.
+- Do **not** change `electron/llm/answerStyle.ts` (shared with manual What to Answer), `THINKING_OPENER` in `plainSpeech.ts`, the filler rule, or the `Ask:` protocol.
+
+### Step 2 — Default reasoning effort `low`
+- `resolveEffectiveLiveBrainReasoningEffort` (`src/types/liveBrainReasoning.ts`): when nothing is saved, return `low` if the model supports it, else `default`. A saved user choice always wins, including an explicit `Provider default`.
+- Applies to Gemini Live (`thinkingConfig`), OpenAI Realtime (`session.reasoning.effort`) and the Flux writer. Providers without effort support are unchanged.
+- Settings UI shows the effective value (`Low (default)`); no new control.
+- Check the per-model support lists before shipping: a model that rejects `low` must fall back to `default`, never 400.
+
+### Step 3 (optional, only if contradictions show up in live use) — Protect commitments
+- `InterviewNotebook`: candidate `decisions` currently share the 6-item window. Give candidate commitments (names, numbers, stack, design choices) their own cap like constraints (24 items) and render them first within `MAX_NOTEBOOK_CHARS`. No new model call.
+
+### Tests
+- Instructions: for every realtime provider id, the built instructions contain `LIVE_ANSWER_SHAPES`, the filler rule, and the turn protocol; Deepgram managed prompt stays under the limit with a large profile/mode context and never trims the shapes.
+- Writer prompt: contains the shared shapes, the natural-STAR rule, no "Situation:" label instruction; coding/LLD/SQL blocks unchanged; closing reminder still last.
+- Reasoning effort: unsaved → `low` on supporting models, `default` on unsupported; saved values (including `default`) preserved; drafts invalidated when effort changes (existing test extended).
+- `answerStyle.ts` snapshot unchanged (manual What to Answer unaffected).
+- Step 3 (if done): commitments survive 30 later turns; render order and cap.
+
+### Validation
+- `npm run typecheck`, lint, Live Brain unit tests.
+- Live check on Windows `dev:agent` with Gemini Live and Flux + My AI Provider: S3, S7, one behavioral ("tell me about a time you handled a production issue"), one design (S2). Expect: approach first, reasons given, natural STAR on the story, no labels, time to first word within ~0.5 s of today.
+- Physical macOS verification is a separate open item (text-only change; no platform branches).
+
+---
+
 ## Test corpus (Phase 0 creates; all phases use)
 
 | ID | Scenario | Expected |

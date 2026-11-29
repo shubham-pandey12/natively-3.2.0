@@ -64,8 +64,12 @@ test('reasoning effort capability matrix matches provider and model support', ()
         getSupportedLiveBrainReasoningEfforts({ provider: 'deepgram-flux', fluxAiProvider: 'openai', fluxAiModel: 'gpt-4o-mini' }),
         [],
     );
-    assert.equal(resolveEffectiveLiveBrainReasoningEffort('xhigh', ['low', 'medium', 'high']), 'default');
+    assert.equal(resolveEffectiveLiveBrainReasoningEffort('xhigh', ['low', 'medium', 'high']), 'low');
     assert.equal(resolveEffectiveLiveBrainReasoningEffort('medium', ['low', 'medium', 'high']), 'medium');
+    assert.equal(resolveEffectiveLiveBrainReasoningEffort(undefined, ['low', 'medium', 'high']), 'low');
+    assert.equal(resolveEffectiveLiveBrainReasoningEffort(undefined, ['medium', 'high']), 'default');
+    assert.equal(resolveEffectiveLiveBrainReasoningEffort('default', ['low', 'medium', 'high']), 'default');
+    assert.equal(resolveEffectiveLiveBrainReasoningEffort('high', ['low', 'medium', 'high']), 'high');
 });
 
 test('buildThinkingConfig preserves defaults when reasoningEffort is omitted and honors explicit overrides', () => {

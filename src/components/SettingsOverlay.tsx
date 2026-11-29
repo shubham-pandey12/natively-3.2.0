@@ -823,7 +823,12 @@ const LiveBrainProviderSettings = () => {
     const effectiveReasoningEffort = config?.reasoningEffort ?? 'default';
     const reasoningEffortOptions = [
         { id: 'default', name: t(LIVE_BRAIN_REASONING_LABELS.default) },
-        ...supportedReasoningEfforts.map(level => ({ id: level, name: t(LIVE_BRAIN_REASONING_LABELS[level]) })),
+        ...supportedReasoningEfforts.map(level => ({
+            id: level,
+            name: config?.reasoningEffortDefaulted && level === effectiveReasoningEffort
+                ? `${t(LIVE_BRAIN_REASONING_LABELS[level])} (${t('default')})`
+                : t(LIVE_BRAIN_REASONING_LABELS[level]),
+        })),
     ];
     const renderReasoningEffortRow = (targetProvider: LiveBrainKeyProvider | 'amazon-sonic') => {
         const isFlux = targetProvider === 'deepgram-flux';

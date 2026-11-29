@@ -1,4 +1,5 @@
 import { SPOKEN_INTERVIEW_STYLE, SPOKEN_INTERVIEW_BACKGROUND, withSpokenInterviewRules } from '../../../electron/llm/answerStyle';
+import { LIVE_ANSWER_SHAPES } from '../../../electron/llm/liveAnswerShapes';
 import {
     CONTEXT_INTELLIGENCE_LAYER,
     CORE_IDENTITY,
@@ -114,7 +115,7 @@ export function buildLiveCandidateInstructions(
     options: { elevenLabs?: boolean; managedDeepgram?: boolean } = {},
 ): string {
     const core = [
-        LIVE_CANDIDATE_ROLE, SPOKEN_INTERVIEW_STYLE, SPOKEN_INTERVIEW_BACKGROUND, turnProtocol(output), FILLER_TURN_RULE,
+        LIVE_CANDIDATE_ROLE, SPOKEN_INTERVIEW_STYLE, SPOKEN_INTERVIEW_BACKGROUND, LIVE_ANSWER_SHAPES, turnProtocol(output), FILLER_TURN_RULE,
         options.elevenLabs ? ELEVENLABS_TURN_OUTPUT : '',
     ].filter(Boolean).join('\n\n');
     const skills = ctx.standingSkills?.trim();
