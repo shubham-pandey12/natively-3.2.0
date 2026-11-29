@@ -26,7 +26,10 @@ const kind = (value) => ({ type: 'kind', kind: value });
 const text = (value) => ({ type: 'text', text: value });
 
 test('D20 realtime providers use the short candidate prompt and keep their turn protocol', () => {
-    assert.ok(LIVE_ANSWER_SHAPES.length <= 1_200);
+    assert.ok(LIVE_ANSWER_SHAPES.length <= 1_400);
+    assert.match(LIVE_ANSWER_SHAPES, /only when the interviewer asks about your experience/);
+    assert.match(LIVE_ANSWER_SHAPES, /do not bring in your projects/);
+    assert.doesNotMatch(LIVE_ANSWER_SHAPES, /example from your own work/);
     assert.doesNotMatch(LIVE_ANSWER_SHAPES, /\n#/);
     const providers = [
         ['gemini-live'], ['openai-realtime'], ['elevenlabs-realtime'], ['amazon-sonic'], ['openrouter-audio'],
@@ -45,8 +48,8 @@ test('D20 realtime providers use the short candidate prompt and keep their turn 
         assert.match(prompt, /simple Indian English/);
         assert.ok(prompt.includes(LIVE_ANSWER_SHAPES), id);
         assert.match(prompt, /Never announce your thinking/);
-        assert.match(prompt, /Base every story on your own work/);
-        assert.match(prompt, /Start with one natural line that sets the scene in your own words/);
+        assert.match(prompt, /only when the interviewer asks about your experience/);
+        assert.match(prompt, /For a story about your experience, start with one natural line that sets the scene/);
         assert.match(prompt, /Length, so answers are not all the same size/);
         assert.match(prompt, /always say the exact fix you made/);
         assert.match(prompt, /If the interviewer asks the same question again, answer it fresh from the beginning/);
@@ -373,5 +376,5 @@ test('D21 spoken interview prompt blocks are shared once across realtime, Flux a
     assert.ok(!manualPrompt.includes(LIVE_ANSWER_SHAPES));
     assert.ok(manualPrompt.includes(SPOKEN_INTERVIEW_STYLE));
     assert.ok(manualPrompt.includes(SPOKEN_INTERVIEW_BACKGROUND));
-    assert.equal(createHash('sha256').update(manualPrompt).digest('hex'), '44e869e2e28f311275feaeffc8bd30862800660ab4125799abf63ce6a1559acb');
+    assert.equal(createHash('sha256').update(manualPrompt).digest('hex'), 'ee77550fd21fb4fe03501b84674a7ea8d6f420659a44c296d7eb77b28705e095');
 });

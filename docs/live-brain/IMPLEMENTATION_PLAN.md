@@ -380,7 +380,7 @@ Tasks:
 **User decisions (2026-11-29).** (1) STAR is spoken naturally, never with "Situation:/Task:" labels. (2) Live Brain may loosen the D21 length limits for concept, design and debugging answers only. (3) Default reasoning effort becomes `low` where supported. Classifier routing, per-type effort, eager-draft tuning and opener + deep answer stay out of scope (later plan).
 
 ### Step 1 — Shared answer shapes (prompt only)
-- New module `electron/llm/liveAnswerShapes.ts` exporting `LIVE_ANSWER_SHAPES` (target ≤ 1,200 chars). Content:
+- New module `electron/llm/liveAnswerShapes.ts` exporting `LIVE_ANSWER_SHAPES` (target ≤ 1,400 chars). Content:
   - Core rule: work out what the interviewer is really testing; open with your approach or direct answer in one line; never give a conclusion without the reason or trade-off.
   - **Concept:** definition → how it works → when to use / not use → one example from your work. 3–6 sentences.
   - **System design:** scope or assumption → approach and why → key parts → scale and failure handling → trade-off vs one alternative.
