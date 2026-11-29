@@ -15,10 +15,20 @@ const SENTINELS = [
     { token: 'ask :', kind: 'ask' },
     { token: 'ask：', kind: 'ask' },
     { token: 'ask ：', kind: 'ask' },
+    // A voice model's transcript can lose the colon: "Ask, which database?"
+    { token: 'ask,', kind: 'ask' },
+    { token: 'ask.', kind: 'ask' },
+    { token: 'ask -', kind: 'ask' },
+    { token: 'ask —', kind: 'ask' },
+    { token: 'ask–', kind: 'ask' },
     { token: 'no action', kind: 'wait', finishOnly: true },
 ] as const;
 
 const PREFIX_CHAR = /[\s*_`"'“”‘’>]/u;
+// A voice model can put a stage note before a sentinel: "[sighs] No action."
+// Skipped like the markup above so the sentinel is still recognised.
+const STAGE_NOTE_PREFIX = /^\[(?!\[)[A-Za-z][A-Za-z'’-]*(?: [A-Za-z'’-]+){0,2}\][ \t]*/u;
+const PARTIAL_STAGE_NOTE = /^\[(?!\[)[A-Za-z'’ -]{0,30}$/u;
 const PREFIX_LIMIT = 64;
 const SENTINEL_LIMIT = 17;
 const WAIT_SUFFIX_LIMIT = 64;
@@ -65,6 +75,12 @@ export function createResponseParser() {
                 continue;
             }
             if (!atEnd && buffered.length <= PREFIX_LIMIT && PARTIAL_MARKDOWN_PREFIX.test(leading)) return [];
+            const note = STAGE_NOTE_PREFIX.exec(leading);
+            if (note && prefixLength + note[0].length <= PREFIX_LIMIT) {
+                prefixLength += note[0].length;
+                continue;
+            }
+            if (!atEnd && buffered.length <= PREFIX_LIMIT && PARTIAL_STAGE_NOTE.test(leading)) return [];
             const char = buffered[prefixLength];
             if (!PREFIX_CHAR.test(char)) break;
             if (!/[\s>]/u.test(char)) wrappers += char;

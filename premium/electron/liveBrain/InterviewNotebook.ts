@@ -199,8 +199,8 @@ export class InterviewNotebook {
         const interviewerFiller = turn.role === 'interviewer' && isFillerOnly(text);
         if (turn.role === 'interviewer') {
             const latest = this.state.clarifications.at(-1);
-            // D15 treats a short yes as an answer when an Ask is waiting.
-            if (latest?.answer === null && (!interviewerFiller || /^yes[.!?。！？]*$/iu.test(text))) {
+            // D15 treats a short yes or no as an answer when an Ask is waiting.
+            if (latest?.answer === null && (!interviewerFiller || /^(?:yes|no|nope)[.!?。！？]*$/iu.test(text))) {
                 latest.answer = truncate(text, 150);
             }
         }

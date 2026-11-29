@@ -53,7 +53,40 @@ const REPLACEMENTS: ReadonlyArray<readonly [RegExp, string]> = [
 // Spoken text never needs typographic quotes; they read as written copy.
 const TYPOGRAPHIC: ReadonlyArray<readonly [RegExp, string]> = [[/[\u2018\u2019]/g, "'"], [/[\u201C\u201D]/g, '"']];
 
-const CONTROL_MESSAGE = /^\s*(?:(?:\*\*|__)?ask\s*:|\[\[ask\]\]|\[\[no_action\]\]|(?:\*\*|__)?no\s+action\.?(?:\*\*|__)?\s*$)/i;
+// Any short bracketed note a voice model adds ("[relieved]", "[excited tone]",
+// "[softly]"), not only the sound words above: a live Gemini run showed
+// "[relieved] Okay." on screen. Letters only, one to three words, square
+// brackets, at the start of the text or after a space or punctuation, and not
+// a markdown link "[text](url)" or a sentinel "[[NO_ACTION]]". Code is skipped.
+const BRACKET_NOTE = /(^|[\s.,!?;:…])\[(?!\[)[A-Za-z][A-Za-z'’-]*(?:[ ][A-Za-z'’-]+){0,2}\](?!\()[ \t]*/g;
+// An unfinished note at the very end of streaming text ("… [reli").
+const OPEN_BRACKET_NOTE = /(^|[\s.,!?;:…])\[(?!\[)[A-Za-z'’ -]{0,30}$/;
+const CODE_SPAN = /```[\s\S]*?(?:```|$)|`[^`\n]*`?/g;
+
+/**
+ * Removes bracketed stage notes from realtime answer text. Always applied to
+ * realtime text before it is shown or recorded, whether or not the optional
+ * cleanup is on. With `streaming`, an unfinished note at the end is hidden too.
+ */
+export function stripStageNotes(text: string, streaming = false): string {
+    if (!text.includes('[')) return text;
+    const parts: string[] = [];
+    let last = 0;
+    const clean = (prose: string, isEnd: boolean) => {
+        let out = prose.replace(BRACKET_NOTE, (_match, lead: string) => lead);
+        if (streaming && isEnd) out = out.replace(OPEN_BRACKET_NOTE, (_match, lead: string) => lead);
+        return out;
+    };
+    for (const match of text.matchAll(CODE_SPAN)) {
+        parts.push(clean(text.slice(last, match.index), false), match[0]);
+        last = match.index! + match[0].length;
+    }
+    parts.push(clean(text.slice(last), true));
+    const out = parts.join('');
+    return out === text ? text : out.replace(/^[ \t]+/, '').replace(/[ \t]{2,}/g, ' ');
+}
+
+const CONTROL_MESSAGE =/^\s*(?:(?:\*\*|__)?ask\s*:|\[\[ask\]\]|\[\[no_action\]\]|(?:\*\*|__)?no\s+action\.?(?:\*\*|__)?\s*$)/i;
 
 function matchCase(source: string, replacement: string): string {
     return /^[A-Z]/.test(source) ? replacement[0].toUpperCase() + replacement.slice(1) : replacement;

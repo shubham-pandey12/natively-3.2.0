@@ -1,4 +1,5 @@
 import { createResponseParser, type ResponseKind, type ResponseParserEvent } from './responseParser';
+import { stripStageNotes } from './plainSpeech';
 import {
     buildFluxTurnContext,
     isCorrectionTurn,
@@ -149,7 +150,7 @@ const STT_QUESTION_MAX_AGE_MS = 8_000;
 // D15: an interviewer turn made only of these words is filler. An answer to it
 // is not shown (the model sometimes repeats its previous answer after a filler
 // interrupted its audio turn). Includes Flux/Gemini "MM." / "mm" / "M.M." / "M" variants.
-const FILLER_WORD = String.raw`(?:m+-?h+m+|m+\.m+|m+|h+m+|u+h+[\s-]?h+u+h+|uh+|um+|okay|ok|k|right|yeah|yep|yes|sure|got it|i see|alright|all right|cool|nice|good|great|thank you|thanks|take your time|go ahead|no worries|no problem|of course|that makes sense|makes sense|fair enough)`;
+const FILLER_WORD = String.raw`(?:m+-?h+m+|m+\.m+|m+|h+m+|u+h+[\s-]?h+u+h+|uh+|um+|okay|ok|k|right|yeah|yep|yes|sure|got it|i see|alright|all right|cool|nice|good|great|thank you|thanks|take your time|go ahead|no worries|no problem|of course|that makes sense|makes sense|fair enough|no|nope|let(?:['’]s| us) (?:pause|stop)(?: (?:here|there|for a (?:second|moment|bit)))?|we can (?:pause|stop) (?:here|there)|one (?:moment|second|sec)|give me (?:a|one) (?:second|sec|moment|minute))`;
 const FILLER_ONLY = new RegExp(String.raw`^${FILLER_WORD}(?:[\s,.!?-]+${FILLER_WORD})*[\s,.!?-]*$`, 'i');
 // Flux can deliver these polite prompts as a stream of growing partials.
 const FLUX_FILLER_WORD = String.raw`(?:hi|hello|go ahead whenever(?: you(?:(?:['’]re| are)(?: ready)?)?)?|${FILLER_WORD})`;
@@ -162,6 +163,16 @@ const SINGLE_WORD_FRAGMENT = /^[\p{L}\p{N}'’-]+[\s.,!…-]*$/u;
 // "Nice." or "Hmm?" would otherwise kill the answer with nothing to replace it.
 const INTERRUPT_MIN_WORDS = 2;
 const FILLER_PHRASE = new RegExp(String.raw`(?<![\p{L}\p{N}])${FLUX_FILLER_WORD}(?![\p{L}\p{N}])`, 'giu');
+
+// A realtime answer that is only an acknowledgement ("Okay.", "Sure, got it.")
+// says nothing to the interviewer: a live Gemini run showed "Okay." as the
+// answer to "No." and to "Let's pause here." Yes and no stay real answers.
+const ACK_WORD = String.raw`(?:okay|ok|sure|alright|all right|got it|right|cool|no problem|no worries|great|nice|good|perfect|sounds good|understood|thank you|thanks)`;
+const ACK_ONLY = new RegExp(String.raw`^${ACK_WORD}(?:[\s,.!?-]+${ACK_WORD})*[\s,.!?-]*$`, 'i');
+
+export function isAcknowledgementOnly(text: string): boolean {
+    return ACK_ONLY.test(text.trim());
+}
 
 export function isFillerOnly(text: string, flux = false): boolean {
     const clean = text.trim();
@@ -530,7 +541,7 @@ export class ResponseOrchestrator<Timer> {
     }
 
     private isBackchannel(text: string, acceptsShortReply = this.askPending): boolean {
-        return isFillerOnly(text) && (!acceptsShortReply || !/^yes[.!?]*$/i.test(text.trim()));
+        return isFillerOnly(text) && (!acceptsShortReply || !/^(?:yes|no|nope)[.!?]*$/i.test(text.trim()));
     }
 
     clearClarification(): void {
@@ -900,6 +911,9 @@ export class ResponseOrchestrator<Timer> {
             return;
         }
         if (response.kind !== 'answer') return;
+        // Hold an answer that so far is only "Okay.": more may follow ("Okay, so…").
+        // If nothing does, closeTextResponse drops it.
+        if (response.generationId === undefined && isAcknowledgementOnly(stripStageNotes(response.text))) return;
         if (response.generationId === undefined) {
             this.askPending = false;
             this.realtimeAsk = undefined;
@@ -1260,6 +1274,12 @@ export class ResponseOrchestrator<Timer> {
             this.ports.overlay.showAsk({ askId: response.id, clarification, askStreaming: false });
             return { kind: 'suppressed' };
         }
+        if (response && completed && response.kind === 'answer' && response.generationId === undefined
+            && isAcknowledgementOnly(stripStageNotes(response.text))) {
+            response.suppressed = true;
+            this.settleFiller();
+            return { kind: 'suppressed' };
+        }
         const answerTurn = this.answerTurn?.responseId === response?.id ? this.answerTurn : undefined;
         if (response && completed && response.kind === 'answer' && answerTurn?.awaitsTranscript && response.generationId === undefined) {
             response.finished = true;
@@ -1284,9 +1304,11 @@ export class ResponseOrchestrator<Timer> {
 
     private showText(response: TextResponse, done: boolean, interrupted = false): string {
         const cleanup = response.cleanup;
-        const text = cleanup && this.ports.cleanupText
+        const cleaned = cleanup && this.ports.cleanupText
             ? cleanStreamingText(response.text, cleanup, this.ports.cleanupText, done)
             : response.text;
+        // Always, even with the optional cleanup off: "[relieved]" is never an answer.
+        const text = stripStageNotes(cleaned, !done);
         if (response.generationId === undefined) return text;
         this.ports.overlay.showText({
             responseId: response.id,
