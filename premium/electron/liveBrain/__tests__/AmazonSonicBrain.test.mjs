@@ -306,3 +306,18 @@ test('Sonic sends the clarification assumption as interactive user text', async 
     assert.ok(wire.sent.some(event => event.textInput?.contentName === name));
     assert.ok(wire.sent.some(event => event.contentEnd?.contentName === name));
 });
+
+test('Sonic adds the candidate\'s spoken answer as non-interactive user text', async t => {
+    const wire = rig();
+    const brain = new AmazonSonicBrain({ sonicRegion: 'eu-north-1', transport: wire.transport });
+    t.after(async () => { await brain.stop(); wire.output.end(); await wire.inputDone(); });
+    await brain.start(context);
+    brain.addCandidateText('  I used Kafka for order events. ', Date.now());
+    await delay(20);
+    const input = wire.sent.find(event => event.textInput?.content === 'Candidate said: I used Kafka for order events.');
+    assert.ok(input, 'candidate text sent');
+    const start = wire.sent.find(event => event.contentStart?.contentName === input.textInput.contentName);
+    assert.equal(start.contentStart.type, 'TEXT');
+    assert.equal(start.contentStart.role, 'USER');
+    assert.equal(start.contentStart.interactive, false);
+});

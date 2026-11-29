@@ -427,3 +427,24 @@ test('voice, Indian English and story rules reach realtime, the writer and its c
     assert.match(withBackground, /give the design again with that constraint/);
     assert.match(realtime, /Never say you don't have a number, a measured result or a story/);
 });
+
+test('managed Deepgram keeps the notebook and standing skills when a long profile does not fit', () => {
+    const originalWarn = console.warn;
+    console.warn = () => {};
+    try {
+        const prompt = buildProviderInstructions({
+            profileContext: 'Candidate profile.\n' + 'Built a large CMS for travel brands.\n'.repeat(700),
+            notebookText: 'Already said: 40,000 daily users; cache hit rate 92%.',
+            standingSkills: 'Always mention testing.',
+        }, 'full', 'deepgram-voice-agent', 'managed');
+        assert.ok(prompt.length <= DEEPGRAM_MAX_MANAGED_PROMPT_CHARS);
+        assert.match(prompt, /Interview notebook:[\s\S]*40,000 daily users/);
+        assert.match(prompt, /<standing_skills>[\s\S]*Always mention testing\./);
+        assert.match(prompt, /Candidate profile\./, 'the profile is trimmed, not dropped');
+        // Other providers keep their order: profile before notebook.
+        const gemini = buildProviderInstructions({ profileContext: 'PROFILE', notebookText: 'NOTEBOOK' }, 'full', 'gemini-live');
+        assert.ok(gemini.indexOf('PROFILE') < gemini.indexOf('NOTEBOOK'));
+    } finally {
+        console.warn = originalWarn;
+    }
+});

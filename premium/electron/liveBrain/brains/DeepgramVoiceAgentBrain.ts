@@ -21,6 +21,7 @@ export const DEEPGRAM_FRAME_BYTES = DEEPGRAM_FRAME_SAMPLES * 2; // 640 bytes
 // §9: audio heard while the agent is connecting or reconnecting is kept
 // (newest 10 s) and replayed once the agent is ready again.
 const DEEPGRAM_REPLAY_BYTES = DEEPGRAM_SAMPLE_RATE * 2 * 10;
+const CANDIDATE_CONTEXT_DEBOUNCE_MS = 1_500;
 const DEEPGRAM_BYTES_PER_MS = DEEPGRAM_SAMPLE_RATE * 2 / 1_000; // 32 bytes/ms
 const SILENCE_FILL_AFTER_MS = 300;
 const SILENCE_FILL_INTERVAL_MS = 100;
@@ -195,6 +196,8 @@ export class DeepgramVoiceAgentBrain implements LiveBrain {
     private awaitingAnswer = false;
     private injectedText?: string;
     private historyContext = '';
+    private pendingCandidate: string[] = [];
+    private candidateTimer?: ReturnType<typeof setTimeout>;
     private interrupted = false;
     private awaitingAgentBoundary = false;
     // AgentThinking is not guaranteed every turn, so the post-barge-in gate also
@@ -259,8 +262,24 @@ export class DeepgramVoiceAgentBrain implements LiveBrain {
         this.enqueueAudio(resampled);
     }
 
-    /** Deepgram Voice Agent cannot inject silent turns mid-session; BrainSupervisor persists this in InterviewNotebook. */
-    addCandidateText(_text: string, _at: number): void {}
+    /**
+     * Voice Agent has no silent context message, so the candidate's own spoken
+     * answer joins the prompt's "Earlier in this interview" section through the
+     * same UpdatePrompt path as history. Batched (1.5 s of quiet) because each
+     * update resends the whole prompt. Without this the agent never knew what
+     * the candidate said and follow-ups could contradict it.
+     */
+    addCandidateText(text: string, _at: number): void {
+        const clean = text.replace(/\s+/g, ' ').trim();
+        if (!clean || !this.context) return;
+        this.pendingCandidate.push(clean);
+        if (this.candidateTimer !== undefined) clearTimeout(this.candidateTimer);
+        this.candidateTimer = setTimeout(() => {
+            this.candidateTimer = undefined;
+            const said = this.pendingCandidate.splice(0).join(' ');
+            if (said) this.addHistoryContext(`Candidate said: ${said}`);
+        }, CANDIDATE_CONTEXT_DEBOUNCE_MS);
+    }
 
     addHistoryContext(history: string): void {
         if (!this.ready || !history.trim() || !this.context) return;
@@ -710,6 +729,9 @@ export class DeepgramVoiceAgentBrain implements LiveBrain {
         const context = this.context;
         this.context = undefined;
         this.replay = Buffer.alloc(0);
+        if (this.candidateTimer !== undefined) clearTimeout(this.candidateTimer);
+        this.candidateTimer = undefined;
+        this.pendingCandidate = [];
         this.ready = false;
         this.speaking = false;
         this.activeResponseId = undefined;

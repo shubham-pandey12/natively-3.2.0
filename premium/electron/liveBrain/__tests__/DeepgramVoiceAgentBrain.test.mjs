@@ -638,3 +638,19 @@ test('LOW-1: UpdatePrompt reserves a minimum history budget and never slices clo
     assert.match(update.prompt, /<\/interview_conversation>$/);
     assert.ok(update.prompt.length <= 25_000);
 });
+
+test('candidate speech reaches the open Voice Agent prompt in one batched update, without an answer', async t => {
+    const { brain, events, connections } = await createRig(t);
+    await brain.start(makeContext());
+    const messages = connections[0].jsonMessages;
+    const before = messages.length;
+    brain.addCandidateText('I chose Redis for the cache.', Date.now());
+    brain.addCandidateText(' The hit rate was 92 percent. ', Date.now());
+    await delay(200);
+    assert.equal(messages.slice(before).some(message => message.type === 'UpdatePrompt'), false, 'batched, not sent per sentence');
+    const update = await until(() => messages.slice(before).find(message => message.type === 'UpdatePrompt'));
+    assert.match(update.prompt, /Candidate said: I chose Redis for the cache\. The hit rate was 92 percent\./);
+    assert.equal(messages.slice(before).filter(message => message.type === 'UpdatePrompt').length, 1);
+    assert.equal(messages.slice(before).some(message => message.type === 'InjectUserMessage'), false);
+    assert.equal(events.some(event => event.type === 'response_started'), false);
+});

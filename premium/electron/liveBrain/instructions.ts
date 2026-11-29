@@ -87,7 +87,8 @@ function fitManagedPrompt(core: string, blocks: string[], closing = ''): string 
             const newline = block.lastIndexOf('\n', remaining);
             if (newline > 0) prompt += `\n\n${block.slice(0, newline).trimEnd()}`;
         }
-        break;
+        // Keep going: a smaller block after a long one (a long resume) can still
+        // fit. Stopping here dropped the notebook and standing skills.
     }
     return prompt + CONTEXT_TRUNCATED + closing;
 }
@@ -119,13 +120,17 @@ export function buildLiveCandidateInstructions(
         options.elevenLabs ? ELEVENLABS_TURN_OUTPUT : '',
     ].filter(Boolean).join('\n\n');
     const skills = ctx.standingSkills?.trim();
-    const blocks = [
-        contextBlocks({ modeName: ctx.modeName }).trim(),
-        contextBlocks({}, ctx.profileContext).trim(),
-        contextBlocks({ notebookText: ctx.notebookText }).trim(),
-        ...modeContextBlocks(ctx.modeContext),
-        skills ? `Standing skills:\n<standing_skills>\n${skills}\n</standing_skills>` : '',
-    ].filter(Boolean);
+    const modeName = contextBlocks({ modeName: ctx.modeName }).trim();
+    const profile = contextBlocks({}, ctx.profileContext).trim();
+    const notebook = contextBlocks({ notebookText: ctx.notebookText }).trim();
+    const standing = skills ? `Standing skills:\n<standing_skills>\n${skills}\n</standing_skills>` : '';
+    // The managed Deepgram prompt is capped at 25,000 characters and filled in
+    // this order, so what the interview already said (notebook) and the user's
+    // always-on skills come before a long profile, which is cut first.
+    const blocks = (options.managedDeepgram
+        ? [modeName, notebook, standing, profile, ...modeContextBlocks(ctx.modeContext)]
+        : [modeName, profile, notebook, ...modeContextBlocks(ctx.modeContext), standing]
+    ).filter(Boolean);
     return options.managedDeepgram
         ? fitManagedPrompt(core, blocks, LIVE_CANDIDATE_CLOSING)
         : [core, ...blocks].join('\n\n') + LIVE_CANDIDATE_CLOSING;

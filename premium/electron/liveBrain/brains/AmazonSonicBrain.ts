@@ -182,8 +182,17 @@ export class AmazonSonicBrain implements LiveBrain {
         this.audio = audio.subarray(Math.max(0, audio.length - MAX_PENDING_AUDIO));
     }
 
-    /** The supervisor retains labelled candidate turns and seeds a fresh session. */
-    addCandidateText(_text: string, _at: number): void {}
+    /**
+     * The candidate's own spoken answer, as a non-interactive text block: the
+     * same kind used to seed history at session start, so it adds context
+     * without asking for a reply. The supervisor still keeps these turns for a
+     * fresh session. Without this Sonic never knew what the candidate said.
+     */
+    addCandidateText(text: string, _at: number): void {
+        const clean = text.replace(/\s+/g, ' ').trim();
+        if (!this.ready || !clean) return;
+        this.sendText('USER', `Candidate said: ${clean}`, false);
+    }
 
     requestClarificationAnswer(): void {
         if (!this.ready || this.currentResponse || [...this.blocks.values()].some(block => block.kind === 'user')) return;
