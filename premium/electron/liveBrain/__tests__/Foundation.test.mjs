@@ -394,7 +394,7 @@ test('D21 spoken interview prompt blocks are shared once across realtime, Flux a
     assert.ok(!manualPrompt.includes(LIVE_ANSWER_SHAPES));
     assert.ok(manualPrompt.includes(SPOKEN_INTERVIEW_STYLE));
     assert.ok(manualPrompt.includes(SPOKEN_INTERVIEW_BACKGROUND));
-    assert.equal(createHash('sha256').update(manualPrompt).digest('hex'), '156a4c77986fed88d565c6f2e186ceb9070e7280e2804449ec9e025deb93ebb6');
+    assert.equal(createHash('sha256').update(manualPrompt).digest('hex'), '8c19b0c9cbf3b2f27b866e9614a78fdfd9ce2ed0630e42d5c196fb8055363774');
 });
 
 test('live turn rules block meta talk, needless asks and fragment repeats on every route', () => {
@@ -446,5 +446,31 @@ test('managed Deepgram keeps the notebook and standing skills when a long profil
         assert.ok(gemini.indexOf('PROFILE') < gemini.indexOf('NOTEBOOK'));
     } finally {
         console.warn = originalWarn;
+    }
+});
+
+test('realtime prompts carry one length rule, a consistent story opening, and voice-safe code handling', () => {
+    // Length lives only in the shared style block; the shapes block no longer adds conflicting counts.
+    assert.doesNotMatch(LIVE_ANSWER_SHAPES, /\d\s*[–-]\s*\d+\s+sentences/);
+    assert.match(LIVE_ANSWER_SHAPES, /Open with your approach or direct answer in one line\. For a story about your experience, that first line sets the scene\./);
+    const spoken = ['gemini-live', 'elevenlabs-realtime', 'deepgram-voice-agent', 'amazon-sonic'];
+    const text = ['openai-realtime', 'openrouter-audio'];
+    for (const id of spoken) {
+        assert.match(buildProviderInstructions({}, 'full', id), /Never read code or symbols aloud/, id);
+    }
+    for (const id of text) {
+        assert.doesNotMatch(buildProviderInstructions({}, 'full', id), /Never read code or symbols aloud/, id);
+    }
+    const eleven = buildProviderInstructions({}, 'full', 'elevenlabs-realtime');
+    assert.match(eleven, /If offered a choice or told to decide, pick one and answer\./);
+});
+
+test('realtime prompts cap filler openers, require one committed choice, and size scenario answers', () => {
+    for (const id of ['gemini-live', 'openai-realtime', 'amazon-sonic']) {
+        const prompt = buildProviderInstructions({}, 'full', id);
+        assert.match(prompt, /"basically" or "actually" at most once, never as the first word or to correct yourself/, id);
+        assert.doesNotMatch(prompt, /like "basically", "actually"/, id);
+        assert.match(prompt, /Commit to one choice/, id);
+        assert.match(prompt, /"what would you do, check or test" scenario: 4–6 sentences/, id);
     }
 });

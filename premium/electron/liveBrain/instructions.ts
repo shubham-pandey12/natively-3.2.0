@@ -41,7 +41,7 @@ const CORRECTION_RULE = 'The newest interviewer instruction overrides earlier re
 export const CLARIFICATION_ASSUMPTION = 'The interviewer did not clarify; state a reasonable assumption first, then answer the original interviewer question.';
 
 // Keep the language exercised in the ElevenLabs Mini sentinel check.
-const ELEVENLABS_TURN_OUTPUT = 'MANDATORY TURN OUTPUT: Never greet, acknowledge, or offer help. If a design question has multiple materially different scopes and no scope was supplied, begin with the exact prefix Ask: followed by a single short question, then stop and wait. Do not answer or assume a scope in that turn.';
+const ELEVENLABS_TURN_OUTPUT = 'MANDATORY TURN OUTPUT: Never greet, acknowledge, or offer help. If a design question has multiple materially different scopes and no scope was supplied, begin with the exact prefix Ask: followed by a single short question, then stop and wait. Do not answer or assume a scope in that turn. If offered a choice or told to decide, pick one and answer.';
 
 // Live check 2026-11-26: a "Mm-hmm." during Gemini's open audio turn counted as
 // an interruption, and Gemini then repeated its previous answer.
@@ -182,6 +182,7 @@ export function buildAnswerInstructions(ctx: AnswerContext, variant: 'full' | 't
 function turnProtocol(output: 'text' | 'spoken'): string {
     const format = output === 'spoken'
         ? `Speak only what the candidate should say next, without reading formatting aloud.
+Never read code or symbols aloud; if asked for code, explain the steps in plain words.
 For a clarification, start with "Ask:" and say only the clarification question.
 Otherwise, speak the answer directly without a sentinel.`
         : `Write what the candidate should say next. Output text only.
