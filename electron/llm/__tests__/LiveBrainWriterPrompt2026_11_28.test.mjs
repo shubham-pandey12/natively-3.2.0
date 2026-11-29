@@ -1,8 +1,9 @@
 // electron/llm/__tests__/LiveBrainWriterPrompt2026_11_28.test.mjs
 //
-// Deepgram Flux + AI provider answers sounded written, not spoken: the writer
-// turn ran on the chat What-to-Answer persona with spoken rules tacked on the
-// end. Live Brain writer turns now lead and close with a dedicated prompt.
+// Deepgram Flux + AI provider answers sounded written and ran long. Since
+// 2026-11-29 (user decision, amends D20) Live Brain writer turns use their own
+// prompt with the same content as the Gemini Live candidate prompt, and it
+// REPLACES the composed What-to-Answer system prompt instead of wrapping it.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -13,12 +14,13 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const {
     buildLiveBrainWriterSystemPrompt,
+    stripAppDefaultLength,
     LIVE_BRAIN_WRITER_SYSTEM_PROMPT,
-    LIVE_BRAIN_WRITER_REFERENCE_HEADING,
+    LIVE_BRAIN_WRITER_BACKGROUND,
     LIVE_BRAIN_WRITER_CLOSING,
-    LIVE_BRAIN_WRITER_BACKGROUND_REMINDER,
 } = await import(pathToFileURL(path.resolve(__dirname, '../../../dist-electron/electron/llm/liveBrainWriterPrompt.js')).href);
-const { SPOKEN_INTERVIEW_BACKGROUND } = await import(pathToFileURL(path.resolve(__dirname, '../../../dist-electron/electron/llm/answerStyle.js')).href);
+const { SPOKEN_INTERVIEW_BACKGROUND, SPOKEN_INTERVIEW_STYLE } = await import(pathToFileURL(path.resolve(__dirname, '../../../dist-electron/electron/llm/answerStyle.js')).href);
+const { LIVE_ANSWER_SHAPES } = await import(pathToFileURL(path.resolve(__dirname, '../../../dist-electron/electron/llm/liveAnswerShapes.js')).href);
 const {
     isExplicitDesignOrDiagramRequest,
     resolveDiagramTurn,
@@ -26,60 +28,87 @@ const {
 } = await import(pathToFileURL(path.resolve(__dirname, '../../../dist-electron/electron/llm/diagramPromptSignals.js')).href);
 const { planAnswer, formatAnswerPlanForPrompt } = await import(pathToFileURL(path.resolve(__dirname, '../../../dist-electron/electron/llm/AnswerPlanner.js')).href);
 
-test('writer prompt leads, keeps reference rules in the middle, and closes with the reminder', () => {
-    const prompt = buildLiveBrainWriterSystemPrompt('REFERENCE GROUNDING RULES', true);
+test('writer prompt is standalone: rules, background, diagram, skill, then the closing reminder last', () => {
+    const prompt = buildLiveBrainWriterSystemPrompt({ includeBackground: true, diagramContract: 'DIAGRAM RULES', activeSkillBlock: '## ACTIVE SKILL\nSKILL TEXT' });
     assert.ok(prompt.startsWith(LIVE_BRAIN_WRITER_SYSTEM_PROMPT));
-    // With background details allowed, one reminder line follows the closing (2026-11-29).
-    assert.ok(prompt.endsWith(`${LIVE_BRAIN_WRITER_CLOSING}
-${LIVE_BRAIN_WRITER_BACKGROUND_REMINDER}`));
-    assert.ok(buildLiveBrainWriterSystemPrompt('REFERENCE GROUNDING RULES', false).endsWith(LIVE_BRAIN_WRITER_CLOSING));
-    const ref = prompt.indexOf('REFERENCE GROUNDING RULES');
-    assert.ok(ref > LIVE_BRAIN_WRITER_SYSTEM_PROMPT.length && ref < prompt.indexOf(LIVE_BRAIN_WRITER_CLOSING));
-    assert.ok(prompt.includes(SPOKEN_INTERVIEW_BACKGROUND));
-});
-
-test('background rule follows the policy flag', () => {
-    assert.ok(!buildLiveBrainWriterSystemPrompt('x', false).includes(SPOKEN_INTERVIEW_BACKGROUND));
+    assert.ok(prompt.endsWith(LIVE_BRAIN_WRITER_CLOSING));
+    const order = [LIVE_BRAIN_WRITER_BACKGROUND, 'DIAGRAM RULES', 'SKILL TEXT', LIVE_BRAIN_WRITER_CLOSING].map(s => prompt.indexOf(s));
+    assert.ok(order.every(i => i > 0));
+    assert.deepEqual([...order].sort((a, b) => a - b), order);
+    assert.equal(buildLiveBrainWriterSystemPrompt({ includeBackground: false }), `${LIVE_BRAIN_WRITER_SYSTEM_PROMPT}\n\n${LIVE_BRAIN_WRITER_CLOSING}`);
 });
 
 test('writer prompt keeps the turn sentinels the engine parses', () => {
     assert.ok(LIVE_BRAIN_WRITER_SYSTEM_PROMPT.includes('output exactly [[NO_ACTION]]'));
     assert.ok(LIVE_BRAIN_WRITER_SYSTEM_PROMPT.includes('start the reply with Ask:'));
+    assert.match(LIVE_BRAIN_WRITER_SYSTEM_PROMPT, /\[relieved\]/);
 });
 
-test('writer prompt covers every heavy question type', () => {
-    for (const section of ['DSA / coding problem', 'Machine coding', 'System design', 'For debugging or a production scenario', 'SQL', 'When asked about your experience, tell a natural spoken story', 'Correctness first']) {
+test('writer prompt covers every heavy question type and the text-model rules', () => {
+    for (const section of ['Coding or DSA problem', 'SQL:', 'Machine coding', 'System design, only for an explicit "design X" request', 'Debugging or a production scenario', 'Experience:', 'Be correct, but do not try to cover everything.', '# Your material']) {
         assert.ok(LIVE_BRAIN_WRITER_SYSTEM_PROMPT.includes(section), section);
     }
 });
 
-test('WhatToAnswerLLM applies the writer prompt after the diagram contract, and engine flags Live Brain turns', () => {
+test('drift guard: the writer keeps the same voice, background and shape rules as the Gemini Live prompt', () => {
+    const speak = SPOKEN_INTERVIEW_STYLE.split('\n').find(line => line.startsWith('How you speak:'));
+    assert.ok(speak && LIVE_BRAIN_WRITER_SYSTEM_PROMPT.includes(speak), 'How you speak paragraph drifted from SPOKEN_INTERVIEW_STYLE');
+    assert.ok(LIVE_BRAIN_WRITER_BACKGROUND.startsWith(SPOKEN_INTERVIEW_BACKGROUND), 'background rule drifted from SPOKEN_INTERVIEW_BACKGROUND');
+    for (const sentence of [
+        'Work out what the interviewer is really testing.',
+        'Open with your approach or direct answer in one line.',
+        'Never give a conclusion without its reason or main trade-off.',
+        'Talk about your own past work, projects or companies only when the interviewer asks about your experience',
+        'For every other question, answer the topic itself, with a general example if it helps, and do not bring in your projects.',
+        'Never say labels such as "Situation:" or "Task:".',
+        'Use different projects across stories, not the same one every time.',
+    ]) {
+        assert.ok(LIVE_ANSWER_SHAPES.includes(sentence), `shared shapes lost: ${sentence}`);
+        assert.ok(LIVE_BRAIN_WRITER_SYSTEM_PROMPT.includes(sentence), `writer lost: ${sentence}`);
+    }
+});
+
+test('writer prompt carries none of the contradicting base-prompt rules and lets the question decide the length', () => {
+    const prompt = buildLiveBrainWriterSystemPrompt({ includeBackground: true });
+    for (const banned of [/Do not force fillers/, /40 to 80 words/, /grounded in the evidence/, /never fabricate/i, /\d–\d sentences/, /You are Natively/]) {
+        assert.doesNotMatch(prompt, banned);
+    }
+    assert.ok(prompt.includes('about 40 seconds of talking (about 100 words)'));
+    assert.doesNotMatch(prompt, /about \d+ to \d+ words/);
+    assert.match(prompt, /Short by default: most answers are 2 to 4 sentences/);
+    assert.match(prompt, /"first thing" or "one thing" means give one thing/);
+    assert.match(prompt, /English is not your first language, so you speak simple, plain Indian English/);
+    assert.match(prompt, /Opening: start with one natural line/);
+    assert.match(prompt, /Closing: end with one short natural line/);
+    assert.match(prompt, /do not try to cover everything/);
+    assert.match(prompt, /Facts that are in your resume and profile stay the same/);
+    assert.match(prompt, /Always give the interviewer exactly what they asked for/);
+});
+
+test('stripAppDefaultLength removes only the app default length block', () => {
+    const user = [
+        '<evidence source_type="RESUME">resume</evidence>',
+        '<presentation_instruction note="Form for this question. Affects layout ONLY.">\nnumbered\n</presentation_instruction>',
+        '<presentation_instruction note="App default for length. Affects length and delivery ONLY.">\nLENGTH: 40 to 60 words\n</presentation_instruction>',
+        '<user_instructions>answer in one line</user_instructions>',
+    ].join('\n\n');
+    const out = stripAppDefaultLength(user);
+    assert.doesNotMatch(out, /App default for length|LENGTH: 40 to 60/);
+    for (const kept of ['resume', 'Form for this question', 'answer in one line']) assert.ok(out.includes(kept), kept);
+    const userSet = '<presentation_instruction note="App default for length. It applies only where the user instructions below are silent on length.">\nX\n</presentation_instruction>\n\nQ';
+    assert.equal(stripAppDefaultLength(userSet), 'Q');
+});
+
+test('WhatToAnswerLLM replaces the composed prompt on writer turns and leaves other turns alone', () => {
     const wta = fs.readFileSync(path.resolve(__dirname, '../WhatToAnswerLLM.ts'), 'utf8');
-    const diagram = wta.indexOf("_wtaSystemPrompt = withDiagramContract(_wtaSystemPrompt");
-    const writer = wta.indexOf('_wtaSystemPrompt = buildLiveBrainWriterSystemPrompt(');
-    assert.ok(diagram > 0 && writer > diagram);
+    assert.match(wta, /_wtaSystemPrompt = buildLiveBrainWriterSystemPrompt\(\{/);
+    assert.doesNotMatch(wta, /buildLiveBrainWriterSystemPrompt\(\s*_wtaSystemPrompt/);
     assert.match(wta, /requestSnapshot\?\.spokenInterview && !requestSnapshot\.liveBrainWriter/);
+    assert.match(wta, /requestSnapshot\?\.liveBrainWriter \? stripAppDefaultLength\(_wtaUserComposed\) : _wtaUserComposed/);
+    assert.match(wta, /if \(answerPlan && !requestSnapshot\?\.liveBrainWriter\)/);
     const engine = fs.readFileSync(path.resolve(__dirname, '../../IntelligenceEngine.ts'), 'utf8');
     assert.match(engine, /options\?\.liveBrain \|\| options\?\.privateDraft \? \{ liveBrainWriter: true as const \}/);
     assert.match(engine, /liveBrainWriter:\s*Boolean\(options\?\.liveBrain \|\| options\?\.privateDraft\)/);
-});
-
-test('writer prompt includes tightened spoken rules and reference heading boundary', () => {
-    for (const phrase of [
-        'Simple words:',
-        "Talk, don't document:",
-        'No fixed closing line:',
-        'Assumption opener:',
-        'No repetition:',
-        'When you talk about your experience again, stay consistent',
-        'Production / failure scenario: 4–7 sentences',
-        'applies ONLY to explicit "design X" requests',
-        'American English spelling',
-        'no paragraph breaks unless the answer is longer than 6 sentences',
-    ]) {
-        assert.ok(LIVE_BRAIN_WRITER_SYSTEM_PROMPT.includes(phrase), phrase);
-    }
-    assert.ok(LIVE_BRAIN_WRITER_REFERENCE_HEADING.includes('never decide length, structure, closing lines or whether to use a system-design format'));
 });
 
 test('isExplicitDesignOrDiagramRequest distinguishes explicit design/draw asks from production scenarios', () => {

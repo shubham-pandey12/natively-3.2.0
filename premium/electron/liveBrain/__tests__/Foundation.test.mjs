@@ -100,17 +100,34 @@ test('managed Deepgram keeps shared answer shapes in its bounded core', () => {
     }
 });
 
-test('writer uses the shared answer shapes and keeps its closing reminder last', () => {
-    const prompt = buildLiveBrainWriterSystemPrompt('grounding reference', true);
-    assert.ok(prompt.includes(LIVE_ANSWER_SHAPES));
+test('writer has its own copy of the answer shapes, question-led length, and keeps its closing reminder last', () => {
+    // 2026-11-29 (amends D20): a separate copy, so the shared block is not embedded verbatim.
+    const prompt = buildLiveBrainWriterSystemPrompt({ includeBackground: true });
+    assert.ok(!prompt.includes(LIVE_ANSWER_SHAPES));
     assert.match(prompt, /natural spoken story/);
     assert.doesNotMatch(prompt, /not with STAR labels/i);
-    assert.match(prompt, /Machine coding \/ low level design:[\s\S]*?Start with 1–2 sentences/);
-    assert.match(prompt, /DSA \/ coding problem:[\s\S]*?In 2–4 spoken sentences/);
-    assert.match(prompt, /SQL \/ queries:[\s\S]*?One line on the approach, then the query in a fenced sql block/);
-    assert.match(prompt, /Concept: 3–6 sentences\.[\s\S]*?Production \/ failure scenario: 4–7 sentences\.[\s\S]*?Story \/ walk-through, a past situation, an incident or a bug: 5–7 sentences\./);
-    assert.ok(prompt.endsWith('Never say you do not have it.'));
-    assert.ok(buildLiveBrainWriterSystemPrompt('grounding reference', false).endsWith('Turn rules: filler means [[NO_ACTION]]; a needed clarification starts with Ask:.'));
+    assert.match(prompt, /Machine coding or low level design: the main classes/);
+    assert.match(prompt, /Coding or DSA problem: two or three spoken sentences/);
+    assert.match(prompt, /SQL: one line on the approach, the query in a fenced sql block/);
+    assert.match(prompt, /Let the question decide the length\.[\s\S]*?Short by default: most answers are 2 to 4 sentences/);
+    assert.ok(prompt.endsWith('Filler means [[NO_ACTION]]; a needed clarification starts with Ask:.'));
+    assert.ok(buildLiveBrainWriterSystemPrompt({ includeBackground: false }).endsWith('Filler means [[NO_ACTION]]; a needed clarification starts with Ask:.'));
+});
+
+test('a writer prompt change leaves every realtime provider prompt untouched', () => {
+    // The realtime prompts are built only from instructions.ts; the writer file is never imported there.
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const { fileURLToPath } = require('node:url');
+    const source = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../instructions.ts'), 'utf8');
+    assert.doesNotMatch(source, /liveBrainWriterPrompt/);
+    const writer = buildLiveBrainWriterSystemPrompt({ includeBackground: true });
+    for (const id of ['gemini-live', 'openai-realtime', 'elevenlabs-realtime', 'deepgram-voice-agent', 'amazon-sonic', 'openrouter-audio']) {
+        const prompt = buildProviderInstructions({}, 'full', id);
+        assert.ok(prompt.includes(LIVE_ANSWER_SHAPES), id);
+        assert.ok(!prompt.includes('about 40 seconds of talking'), id);
+        assert.notEqual(prompt, writer);
+    }
 });
 
 test('standing skills follow the other realtime context and empty skills are omitted', () => {
@@ -381,7 +398,7 @@ test('D21 spoken interview prompt blocks are shared once across realtime, Flux a
 });
 
 test('live turn rules block meta talk, needless asks and fragment repeats on every route', () => {
-    const writer = buildLiveBrainWriterSystemPrompt('REFERENCE', false);
+    const writer = buildLiveBrainWriterSystemPrompt({ includeBackground: false });
     const realtime = ['gemini-live', 'openai-realtime', 'elevenlabs-realtime', 'deepgram-voice-agent', 'amazon-sonic', 'openrouter-audio']
         .map(id => buildProviderInstructions({}, 'full', id));
     for (const prompt of [writer, ...realtime]) {
@@ -393,11 +410,11 @@ test('live turn rules block meta talk, needless asks and fragment repeats on eve
 });
 
 test('voice, Indian English and story rules reach realtime, the writer and its closing', () => {
-    const { LIVE_BRAIN_WRITER_BACKGROUND_REMINDER } = require(`${dist}electron/llm/liveBrainWriterPrompt.js`);
-    const withBackground = buildLiveBrainWriterSystemPrompt('REFERENCE', true);
-    const withoutBackground = buildLiveBrainWriterSystemPrompt('REFERENCE', false);
-    assert.ok(withBackground.endsWith(LIVE_BRAIN_WRITER_BACKGROUND_REMINDER));
-    assert.ok(!withoutBackground.includes(LIVE_BRAIN_WRITER_BACKGROUND_REMINDER));
+    const { LIVE_BRAIN_WRITER_BACKGROUND } = require(`${dist}electron/llm/liveBrainWriterPrompt.js`);
+    const withBackground = buildLiveBrainWriterSystemPrompt({ includeBackground: true });
+    const withoutBackground = buildLiveBrainWriterSystemPrompt({ includeBackground: false });
+    assert.ok(withBackground.includes(LIVE_BRAIN_WRITER_BACKGROUND));
+    assert.ok(!withoutBackground.includes(LIVE_BRAIN_WRITER_BACKGROUND));
     const realtime = buildProviderInstructions({}, 'full', 'gemini-live');
     for (const prompt of [withBackground, realtime]) {
         assert.match(prompt, /Small non-native phrasing is fine/);

@@ -4,8 +4,8 @@ import { UNIVERSAL_WHAT_TO_ANSWER_PROMPT } from "./prompts";
 import { TINY_WHAT_TO_ANSWER_PROMPT } from "./tinyPrompts";
 import { resolveV2SystemPrompt, v2TierForPromptTier } from "./promptSystemV2";
 import { withSpokenInterviewRules } from './answerStyle';
-import { buildLiveBrainWriterSystemPrompt } from './liveBrainWriterPrompt';
-import { composeWtaSystemPrompt } from "./wtaSystemPrompt";
+import { buildLiveBrainWriterSystemPrompt, stripAppDefaultLength } from './liveBrainWriterPrompt';
+import { ACTIVE_SKILL_HEADING, composeWtaSystemPrompt } from "./wtaSystemPrompt";
 import { estimateTokens } from "./modelCapabilities";
 import { TemporalContext } from "./TemporalContextBuilder";
 import type { IntentResult } from './PlannerDecision';
@@ -28,7 +28,7 @@ import type { ActiveModeDocumentGroundingInfo } from "../services/ModesManager";
 import type { ModeRetrievalOptions } from "../services/ModeContextRetriever";
 import { isCodeVerificationEnabled } from "./codeVerification/verificationEnabled";
 import type { WhatToAnswerRequestSnapshot } from "./whatToAnswerRequestSnapshot";
-import { isExplicitDesignOrDiagramRequest, withDiagramContract, withDiagramTurnBlock } from "./diagramPromptSignals";
+import { withDiagramContract, withDiagramTurnBlock } from "./diagramPromptSignals";
 import { looksCutOff } from "./repairCap";
 
 // Wall-clock budget for the pre-stream mode-context HYBRID retrieval await.
@@ -327,15 +327,11 @@ ${promptInstruction.trim()}
             // so the model never saw it on the live path. `intentResult` stays in
             // the signature for callers; it is not read here.
             void intentResult;
-            if (answerPlan) {
-                // Key on the question, not on the diagram decision: with diagrams turned
-                // off, an explicit design ask must still get the design template.
-                const formattedPlan = requestSnapshot?.liveBrainWriter
-                    && !requestSnapshot?.diagramTurn?.request?.enabled
-                    && !isExplicitDesignOrDiagramRequest(answerPlan.question)
-                    ? formatAnswerPlanForPrompt(answerPlan, isCodeVerificationEnabled(), codingSignals.codingShape, true)
-                    : formatAnswerPlanForPrompt(answerPlan, isCodeVerificationEnabled(), codingSignals.codingShape);
-                intentContextParts.push(formattedPlan);
+            // Live Brain writer turns (2026-11-29) send no answer plan: its length,
+            // template and "never fabricate" lines contradicted the writer prompt,
+            // which owns shape, length and the background rule.
+            if (answerPlan && !requestSnapshot?.liveBrainWriter) {
+                intentContextParts.push(formatAnswerPlanForPrompt(answerPlan, isCodeVerificationEnabled(), codingSignals.codingShape));
             }
             if (instructionContext) {
                 intentContextParts.push(instructionContext);
@@ -1202,7 +1198,11 @@ The user triggered this action with a coding problem on screen and NO new questi
                 } catch { return ''; }
             })();
             const _wtaLegacyUser = _personalBlock ? `${_wtaUserBase}\n\n${_personalBlock}` : _wtaUserBase;
-            const _wtaUserMessage = _v3p ? _wtaUserBase : withDiagramTurnBlock(_wtaLegacyUser, diagramTurn);
+            const _wtaUserComposed = _v3p ? _wtaUserBase : withDiagramTurnBlock(_wtaLegacyUser, diagramTurn);
+            // Live Brain writer turns (2026-11-29): the app-default length block
+            // would fight the writer prompt's word limits. Evidence, skills and
+            // the user's own instructions stay.
+            const _wtaUserMessage = requestSnapshot?.liveBrainWriter ? stripAppDefaultLength(_wtaUserComposed) : _wtaUserComposed;
             // PR #429 Bug 003: `_v3p?.system ?? finalPromptOverride` discarded the
             // ACTIVE SKILL block on every V3 turn — finalPromptOverride is its only
             // carrier and V3 is default ON, so `??` never fell through.
@@ -1214,14 +1214,18 @@ The user triggered this action with a coding problem on screen and NO new questi
             // contract; every other composition already carries exactly one, and
             // the helper never adds a second.
             _wtaSystemPrompt = withDiagramContract(_wtaSystemPrompt, diagramTurn, { tier: v2Tier, surface: 'live' });
-            // Live Brain writer turns (Deepgram Flux + AI provider, drafts): the
-            // live writer prompt leads and closes; the composed prompt stays in
-            // between as grounding, source and diagram rules only.
+            // Live Brain writer turns (Deepgram Flux + AI provider, drafts) use
+            // their own prompt, the same content as the Gemini Live candidate
+            // prompt (user decision 2026-11-29, amends D20). The composed system
+            // prompt is replaced, not wrapped: its voice, length and grounding
+            // rules contradicted the live rules. Only the diagram contract and a
+            // typed /skill carry over.
             if (requestSnapshot?.liveBrainWriter) {
-                _wtaSystemPrompt = buildLiveBrainWriterSystemPrompt(
-                    _wtaSystemPrompt,
-                    requestSnapshot.spokenInterview?.allowBackgroundDetails ?? false,
-                );
+                _wtaSystemPrompt = buildLiveBrainWriterSystemPrompt({
+                    includeBackground: requestSnapshot.spokenInterview?.allowBackgroundDetails ?? false,
+                    diagramContract: withDiagramContract('', diagramTurn, { tier: v2Tier, surface: 'live' }),
+                    activeSkillBlock: activeSkill?.promptBlock ? `${ACTIVE_SKILL_HEADING}\n${activeSkill.promptBlock}` : '',
+                });
             }
             if (_v3p) console.log('[WhatToAnswerLLM] V3 prompt in effect (Phase 6 wiring)');
             // INSTRUMENTATION FIX (session C forensics, 2026-08-21): the
