@@ -60,7 +60,8 @@ describe('wiring', () => {
     const body = src.slice(at, at + 2600);
     assert.match(body, /event\.sender\.send\('gemini-stream-token', reply, \{ streamId \}\)/);
     assert.match(body, /event\.sender\.send\('gemini-stream-done', \{ finalText: reply, streamId \}\)/);
-    assert.match(body, /addAssistantMessage\?\.\(reply, undefined, 'manual_chat'\)/);
+    // Recorded on this typed question's own meeting turn (Phase 10 audit 2, LOW-2).
+    assert.match(body, /addAssistantMessage\?\.\(reply, undefined, 'manual_chat', undefined, \{\s*question: message,\s*meetingTurn: im\?\.beginMeetingTurn\?\.\(message, 'user', Date\.now\(\)\),\s*\}\)/);
     assert.match(body, /recordAnswerSummary\(v3ConversationSessionId\(appState, senderId\), reply, undefined, message\)/);
     assert.ok(!/streamChat|buildV3Prompt/.test(body), 'no model call');
   });

@@ -69,6 +69,33 @@ describe('Phase 10 meeting ledger', () => {
     assert.equal(tracker.enrichMeetingTurn(turn, { resolvedQuestion: 'Late screenshot' }), false);
   });
 
+  // Phase 10 audit 2, LOW-2: the live RAG route (recordLiveRagTurn) and the
+  // identity reply resolve their own turn and pass it, the way the chat
+  // handler does. These pin the ledger behaviour those call sites rely on.
+  test('a spoken RAG answer resolved by its question lands on that turn, not a newer unanswered one', () => {
+    const tracker = freshTracker();
+    const asked = tracker.noteMeetingSpeech('Why did you use a heap?', 'interviewer', 1_000);
+    const newer = tracker.noteMeetingSpeech('How would you test it?', 'interviewer', 9_000);
+    const query = 'Why did you use a heap?';
+    const meetingTurn = tracker.findMeetingQuestion(query) ?? tracker.noteMeetingSpeech(query, 'interviewer', Date.now(), 'stt');
+    assert.equal(meetingTurn.turnId, asked.turnId);
+    tracker.addAssistantMessage('A heap keeps the k largest in O(n log k).', { answersSpokenQuestion: true }, 'manual_chat', undefined, { question: query, meetingTurn });
+    const turns = tracker.getMeetingTurns();
+    assert.match(turns.find(t => t.turnId === asked.turnId).answer.text, /heap keeps/);
+    assert.equal(turns.find(t => t.turnId === newer.turnId).answer, undefined, 'the newer question stays unanswered');
+  });
+
+  test('a typed RAG or identity answer gets a turn carrying its question', () => {
+    const tracker = freshTracker();
+    const query = 'What is the time complexity?';
+    const meetingTurn = tracker.beginMeetingTurn(query, 'user', Date.now());
+    tracker.addAssistantMessage('It is O(n log k) overall.', undefined, 'manual_chat', undefined, { question: query, meetingTurn });
+    const [turn] = tracker.getMeetingTurns();
+    assert.equal(turn.question, query);
+    assert.equal(turn.role, 'user');
+    assert.match(turn.answer.text, /O\(n log k\)/);
+  });
+
   test('deduplicates speech finals and clears history on meeting start', () => {
     const tracker = freshTracker();
     const turn = tracker.noteMeetingSpeech('What is a heap?', 'interviewer', 1_000);

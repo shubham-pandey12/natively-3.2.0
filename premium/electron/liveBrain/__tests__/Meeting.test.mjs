@@ -288,28 +288,28 @@ test('HIGH-2: real Live Brain writer records surface live_brain once and does no
     const ledger = new SessionTracker();
     const externalEvents = [];
     ledger.subscribeExternalMeetingAnswers((turn, rev) => externalEvents.push({ turn, rev }));
-    const engine = Object.create(IntelligenceEngine.prototype);
-    engine.session = ledger;
-    engine.emit = () => true;
-    engine.setMode = () => { };
+    // A real engine running the real runWhatShouldISay -> runWhatShouldISayInner:
+    // only the LLM and the claim verifier are stubbed, so reverting the
+    // live_brain surface in production fails this test.
+    const engine = new IntelligenceEngine({ setNegotiationCoachingHandler() { } }, ledger);
+    engine.lastTriggerTime = 0;
+    engine.verifyAnswerClaims = async o => o.answer;
     engine.whatToAnswerLLM = {
         async *generateStream() { yield 'Use a bounded min-heap of size k.'; },
     };
-    engine.runWhatShouldISayInner = async (_q, _c, _imgs, opts) => {
-        const answerSurface = opts?.liveBrain ? 'live_brain' : 'what_to_answer';
-        ledger.addAssistantMessage('Use a bounded min-heap of size k.', undefined, answerSurface, undefined, { meetingTurn: opts?.meetingTurn });
-        opts?.liveBrain?.onFirstText?.(Date.now());
-        opts?.liveBrain?.onComplete?.('Use a bounded min-heap of size k.', {});
-        return 'Use a bounded min-heap of size k.';
-    };
-    const turn = ledger.noteMeetingSpeech('Why a min-heap?', 'interviewer', 1_000, 'realtime');
-    await engine.runWhatShouldISay('Why a min-heap?', 0.9, undefined, {
+    const question = 'Why would you use a min-heap here?';
+    ledger.addTranscript({ speaker: 'interviewer', text: question, timestamp: Date.now(), final: true });
+    const turn = ledger.noteMeetingSpeech(question, 'interviewer', Date.now(), 'realtime');
+    engine.currentGenerationId = engine.nextGenerationId = 1;
+    const completed = [];
+    await engine.runWhatShouldISay(question, 0.9, undefined, {
         meetingTurn: turn,
-        liveBrain: { generationId: 1 },
+        liveBrain: { generationId: 1, meetingTurn: turn, onComplete: text => completed.push(text) },
     });
-    const [recorded] = ledger.getMeetingTurns();
-    assert.equal(recorded.answer?.surface, 'live_brain');
-    assert.equal(recorded.answer?.text, 'Use a bounded min-heap of size k.');
+    const recorded = ledger.getMeetingTurns().find(t => t.turnId === turn.turnId);
+    assert.ok(recorded?.answer, 'the real writer recorded an answer on the spoken turn');
+    assert.equal(recorded.answer.surface, 'live_brain');
+    assert.match(recorded.answer.text, /bounded min-heap of size k/);
     assert.equal(externalEvents.length, 0);
 });
 
@@ -2371,4 +2371,3 @@ test('Failover: Gemini Live response timeouts hand the meeting to Flux', async t
     assert.ok(h.brains['deepgram-flux']);
     assert.deepEqual(h.switches.at(-1), { from: 'gemini-live', to: 'deepgram-flux', reason: 'response_timeout', elapsedMs: 0 });
 });
-

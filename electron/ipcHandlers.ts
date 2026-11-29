@@ -8134,7 +8134,11 @@ export function initializeIpcHandlers(appState: AppState): void {
     event.sender.send('gemini-stream-done', { finalText: reply, streamId });
     try { PhoneMirrorService.getInstance().publishToken(String(streamId), reply); } catch { /* mirror only */ }
     try { PhoneMirrorService.getInstance().publishDone(String(streamId), reply); } catch { /* mirror only */ }
-    im?.addAssistantMessage?.(reply, undefined, 'manual_chat');
+    // Record on this typed question's own meeting turn, not one with an empty question.
+    im?.addAssistantMessage?.(reply, undefined, 'manual_chat', undefined, {
+      question: message,
+      meetingTurn: im?.beginMeetingTurn?.(message, 'user', Date.now()),
+    });
     im?.logUsage?.('chat', message, reply, imagePaths);
     // The continuity sink a V3 answer writes, so the next turn's
     // "Conversation so far" still shows this exchange.
@@ -19731,7 +19735,20 @@ export function initializeIpcHandlers(appState: AppState): void {
       });
     } catch { /* memory only */ }
     try {
-      im?.addAssistantMessage?.(ragLiveAnswer, questionOnRecordAsSpeech ? { answersSpokenQuestion: true } : undefined, 'manual_chat');
+      // Record the answer on THIS question's meeting turn, the way the chat
+      // handler does. Without it the ledger attached a spoken answer to the
+      // newest unanswered interviewer turn (whatever it asked) and a typed
+      // one to a turn with an empty question.
+      const meetingTurn = questionOnRecordAsSpeech
+        ? (im?.findMeetingQuestion?.(query) ?? im?.noteMeetingSpeech?.(query, 'interviewer', Date.now(), 'stt'))
+        : im?.beginMeetingTurn?.(query, 'user', Date.now());
+      im?.addAssistantMessage?.(
+        ragLiveAnswer,
+        questionOnRecordAsSpeech ? { answersSpokenQuestion: true } : undefined,
+        'manual_chat',
+        undefined,
+        { question: query, meetingTurn },
+      );
     } catch { /* continuity only */ }
   }
 

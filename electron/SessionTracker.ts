@@ -237,7 +237,13 @@ export class SessionTracker {
         return structuredClone([...this.meetingTurns.values()]);
     }
 
-    /** Internal readonly view of the ledger without deep-cloning every turn. */
+    /**
+     * Internal view of the ledger without deep-cloning every turn. The array is
+     * a copy, but its turns are the live ledger objects: callers must treat
+     * them as read-only. Any change has to go through SessionTracker methods
+     * (recordMeetingAnswer, enrichMeetingTurn, ...) so revisions and listeners
+     * stay correct. Use getMeetingTurns() when a mutable copy is needed.
+     */
     getMeetingTurnsView(): readonly MeetingTurn[] {
         return [...this.meetingTurns.values()];
     }

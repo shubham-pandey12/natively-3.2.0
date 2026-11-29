@@ -85,13 +85,16 @@ describe('wiring', () => {
     const ask = v3.indexOf('questionOnRecordAsSpeech = options?.liveQuestion');
     const record = v3.indexOf("if (!questionOnRecordAsSpeech) {\n                  im?.addTranscript?.({ text: String(message || ''), speaker: 'user'");
     assert.ok(ask > 0 && record > ask, 'checked at the ask, before the record site');
-    assert.match(v3, /im\?\.addAssistantMessage\?\.\(finalText, forThisTurn\(undefined\), 'manual_chat'\)/);
+    assert.match(v3, /im\?\.addAssistantMessage\?\.\(finalText, forThisTurn\(undefined\), 'manual_chat', undefined, answerHistory\)/);
   });
 
   test("the Answer button's first route (live search) has the same guard", () => {
     const at = src.indexOf('function recordLiveRagTurn(');
-    const body = src.slice(at, at + 5200);
+    const body = src.slice(at, at + 7000);
     assert.match(body, /questionOnRecordAsSpeech = spokenLineAlreadyInTranscript\(im\?\.getCurrentMeetingTranscript\?\.\(\) \?\? \[\], query, Date\.now\(\)\);\s*if \(!questionOnRecordAsSpeech\) \{\s*im\?\.addTranscript\?\.\(/);
-    assert.match(body, /addAssistantMessage\?\.\(ragLiveAnswer, questionOnRecordAsSpeech \? \{ answersSpokenQuestion: true \} : undefined, 'manual_chat'\)/);
+    assert.match(body, /addAssistantMessage\?\.\(\s*ragLiveAnswer,\s*questionOnRecordAsSpeech \? \{ answersSpokenQuestion: true \} : undefined,\s*'manual_chat',\s*undefined,\s*\{ question: query, meetingTurn \},\s*\)/);
+    // The answer lands on THIS question's ledger turn (Phase 10 audit 2, LOW-2):
+    // spoken -> the matching interviewer turn; typed -> a new turn for the query.
+    assert.match(body, /questionOnRecordAsSpeech\s*\? \(im\?\.findMeetingQuestion\?\.\(query\) \?\? im\?\.noteMeetingSpeech\?\.\(query, 'interviewer', Date\.now\(\), 'stt'\)\)\s*: im\?\.beginMeetingTurn\?\.\(query, 'user', Date\.now\(\)\)/);
   });
 });
