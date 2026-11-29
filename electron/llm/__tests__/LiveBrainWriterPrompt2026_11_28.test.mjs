@@ -16,6 +16,7 @@ const {
     LIVE_BRAIN_WRITER_SYSTEM_PROMPT,
     LIVE_BRAIN_WRITER_REFERENCE_HEADING,
     LIVE_BRAIN_WRITER_CLOSING,
+    LIVE_BRAIN_WRITER_BACKGROUND_REMINDER,
 } = await import(pathToFileURL(path.resolve(__dirname, '../../../dist-electron/electron/llm/liveBrainWriterPrompt.js')).href);
 const { SPOKEN_INTERVIEW_BACKGROUND } = await import(pathToFileURL(path.resolve(__dirname, '../../../dist-electron/electron/llm/answerStyle.js')).href);
 const {
@@ -28,7 +29,10 @@ const { planAnswer, formatAnswerPlanForPrompt } = await import(pathToFileURL(pat
 test('writer prompt leads, keeps reference rules in the middle, and closes with the reminder', () => {
     const prompt = buildLiveBrainWriterSystemPrompt('REFERENCE GROUNDING RULES', true);
     assert.ok(prompt.startsWith(LIVE_BRAIN_WRITER_SYSTEM_PROMPT));
-    assert.ok(prompt.endsWith(LIVE_BRAIN_WRITER_CLOSING));
+    // With background details allowed, one reminder line follows the closing (2026-11-29).
+    assert.ok(prompt.endsWith(`${LIVE_BRAIN_WRITER_CLOSING}
+${LIVE_BRAIN_WRITER_BACKGROUND_REMINDER}`));
+    assert.ok(buildLiveBrainWriterSystemPrompt('REFERENCE GROUNDING RULES', false).endsWith(LIVE_BRAIN_WRITER_CLOSING));
     const ref = prompt.indexOf('REFERENCE GROUNDING RULES');
     assert.ok(ref > LIVE_BRAIN_WRITER_SYSTEM_PROMPT.length && ref < prompt.indexOf(LIVE_BRAIN_WRITER_CLOSING));
     assert.ok(prompt.includes(SPOKEN_INTERVIEW_BACKGROUND));
@@ -44,7 +48,7 @@ test('writer prompt keeps the turn sentinels the engine parses', () => {
 });
 
 test('writer prompt covers every heavy question type', () => {
-    for (const section of ['DSA / coding problem', 'Machine coding', 'System design', 'Debugging', 'SQL', 'Behavioral', 'Correctness first']) {
+    for (const section of ['DSA / coding problem', 'Machine coding', 'System design', 'For debugging or a production scenario', 'SQL', 'When asked about your experience, tell a natural spoken story', 'Correctness first']) {
         assert.ok(LIVE_BRAIN_WRITER_SYSTEM_PROMPT.includes(section), section);
     }
 });
@@ -67,8 +71,8 @@ test('writer prompt includes tightened spoken rules and reference heading bounda
         'No fixed closing line:',
         'Assumption opener:',
         'No repetition:',
-        'Link back when it fits:',
-        'Production / failure scenarios',
+        'When you talk about your experience again, stay consistent',
+        'Production / failure scenario: 4–7 sentences',
         'applies ONLY to explicit "design X" requests',
         'American English spelling',
         'no paragraph breaks unless the answer is longer than 6 sentences',

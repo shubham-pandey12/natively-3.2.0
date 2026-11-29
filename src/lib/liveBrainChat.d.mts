@@ -12,3 +12,9 @@ export declare function replaceLiveBrainAnswer<M>(
   replacement: import('../types/whatToAnswerQuestion').LiveBrainReplacement,
 ): M[];
 export declare function keepsPartialOnDiscard(reason: string | undefined): boolean;
+export declare function settleLiveBrainAnswerRows<M extends { id: string; text?: string; isStreaming?: boolean; kind?: string; whatToAnswerGeneration?: number }>(
+  messages: M[],
+  generationId: number,
+  finalText: string | undefined,
+  activeStreamId: string | null | undefined,
+): M[];

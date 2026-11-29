@@ -45,7 +45,7 @@ test('D20 realtime providers use the short candidate prompt and keep their turn 
         assert.ok(prompt.endsWith(closing), id);
         // No hardcoded example answers: the model follows instructions only.
         assert.doesNotMatch(prompt, /Examples of tone|→/);
-        assert.match(prompt, /simple Indian English/);
+        assert.match(prompt, /Indian English, like an Indian software engineer/);
         assert.ok(prompt.includes(LIVE_ANSWER_SHAPES), id);
         assert.match(prompt, /Never announce your thinking/);
         assert.match(prompt, /only when the interviewer asks about your experience/);
@@ -53,7 +53,7 @@ test('D20 realtime providers use the short candidate prompt and keep their turn 
         assert.match(prompt, /Length, so answers are not all the same size/);
         assert.match(prompt, /always say the exact fix you made/);
         assert.match(prompt, /If the interviewer asks the same question again, answer it fresh from the beginning/);
-        assert.match(prompt, /If the interviewer asks several questions in one turn, answer the first one fully/);
+        assert.match(prompt, /If the interviewer asks several questions in one turn, answer all of them in order/);
         assert.doesNotMatch(prompt, /Usually 2–3 short sentences|Stop when the point is made/);
         assert.match(prompt, /Build a believable answer from your real skills, tech stack and experience/);
         assert.match(prompt, /Keep every detail consistent with what you said earlier/);
@@ -69,7 +69,7 @@ test('D20 realtime providers use the short candidate prompt and keep their turn 
             assert.ok(!prompt.includes(oldPrompt.trim()), id);
         }
         assert.equal(prompt, buildProviderInstructions(inputs, 'trimmed', id, thinkMode), id);
-        assert.ok(prompt.indexOf('Candidate profile context:') + closing.length <= 7_000, id);
+        assert.ok(prompt.indexOf('Candidate profile context:') + closing.length <= 8_000, id);
         const textProtocol = id === 'openai-realtime' || id === 'openrouter-audio';
         assert.equal(prompt.includes(`For a clarification, start with ${ASK_SENTINEL}`), textProtocol, id);
         assert.equal(prompt.includes('For a clarification, start with "Ask:"'), !textProtocol, id);
@@ -109,7 +109,8 @@ test('writer uses the shared answer shapes and keeps its closing reminder last',
     assert.match(prompt, /DSA \/ coding problem:[\s\S]*?In 2–4 spoken sentences/);
     assert.match(prompt, /SQL \/ queries:[\s\S]*?One line on the approach, then the query in a fenced sql block/);
     assert.match(prompt, /Concept: 3–6 sentences\.[\s\S]*?Production \/ failure scenario: 4–7 sentences\.[\s\S]*?Story \/ walk-through, a past situation, an incident or a bug: 5–7 sentences\./);
-    assert.ok(prompt.endsWith('Turn rules: filler means [[NO_ACTION]]; a needed clarification starts with Ask:.'));
+    assert.ok(prompt.endsWith('Never say you do not have it.'));
+    assert.ok(buildLiveBrainWriterSystemPrompt('grounding reference', false).endsWith('Turn rules: filler means [[NO_ACTION]]; a needed clarification starts with Ask:.'));
 });
 
 test('standing skills follow the other realtime context and empty skills are omitted', () => {
@@ -376,7 +377,7 @@ test('D21 spoken interview prompt blocks are shared once across realtime, Flux a
     assert.ok(!manualPrompt.includes(LIVE_ANSWER_SHAPES));
     assert.ok(manualPrompt.includes(SPOKEN_INTERVIEW_STYLE));
     assert.ok(manualPrompt.includes(SPOKEN_INTERVIEW_BACKGROUND));
-    assert.equal(createHash('sha256').update(manualPrompt).digest('hex'), 'ee77550fd21fb4fe03501b84674a7ea8d6f420659a44c296d7eb77b28705e095');
+    assert.equal(createHash('sha256').update(manualPrompt).digest('hex'), '156a4c77986fed88d565c6f2e186ceb9070e7280e2804449ec9e025deb93ebb6');
 });
 
 test('live turn rules block meta talk, needless asks and fragment repeats on every route', () => {
@@ -389,4 +390,23 @@ test('live turn rules block meta talk, needless asks and fragment repeats on eve
         assert.match(prompt, /\[laugh\]/);
         assert.match(prompt, /keep exactly the same details and numbers/);
     }
+});
+
+test('voice, Indian English and story rules reach realtime, the writer and its closing', () => {
+    const { LIVE_BRAIN_WRITER_BACKGROUND_REMINDER } = require(`${dist}electron/llm/liveBrainWriterPrompt.js`);
+    const withBackground = buildLiveBrainWriterSystemPrompt('REFERENCE', true);
+    const withoutBackground = buildLiveBrainWriterSystemPrompt('REFERENCE', false);
+    assert.ok(withBackground.endsWith(LIVE_BRAIN_WRITER_BACKGROUND_REMINDER));
+    assert.ok(!withoutBackground.includes(LIVE_BRAIN_WRITER_BACKGROUND_REMINDER));
+    const realtime = buildProviderInstructions({}, 'full', 'gemini-live');
+    for (const prompt of [withBackground, realtime]) {
+        assert.match(prompt, /Small non-native phrasing is fine/);
+        assert.match(prompt, /Do not say "I", "I'd" or "in my project" there/);
+        assert.match(prompt, /one real past situation from your work/);
+        assert.match(prompt, /answer all of them in order/);
+        assert.match(prompt, /answer the whole combined question/);
+    }
+    assert.match(withBackground, /answer that directly: say the one question you would ask and the assumption/);
+    assert.match(withBackground, /give the design again with that constraint/);
+    assert.match(realtime, /Never say you don't have a number, a measured result or a story/);
 });

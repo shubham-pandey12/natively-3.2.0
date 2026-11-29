@@ -101,3 +101,23 @@ describe('Phase 3 item 2 (contrast): candidate-facing answer types allow resume,
     assert.ok(!r.forbiddenContextLayers.includes('resume'), 'skill_experience_answer must NOT forbid resume');
   });
 });
+
+test('disagreement and argument stories route to behavioral, not a general answer (live test 2026-11-29)', () => {
+  for (const q of [
+    'Okay. Quick behavioral. Tell me about a disagreement with a teammate.',
+    'Tell me about a disagreement with your manager.',
+    'Have you had an argument with a colleague about a design?',
+    'Tell me about a mistake you made.',
+  ]) {
+    assert.equal(p(q).answerType, 'behavioral_interview_answer', q);
+  }
+  for (const q of [
+    'What is the difference between horizontal and vertical scaling?',
+    'How does a database index work and when can it hurt?',
+    'Tell me about a database index.',
+    'Do you disagree that a cache could lead to stale reads?',
+    'Which argument does the function take?',
+  ]) {
+    assert.notEqual(p(q).answerType, 'behavioral_interview_answer', q);
+  }
+});

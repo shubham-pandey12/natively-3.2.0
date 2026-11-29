@@ -783,6 +783,12 @@ export const EXPERIENCE_PATTERNS = [
 ];
 
 export const BEHAVIORAL_PATTERNS = [
+  // "Tell me about a disagreement with a teammate", "an argument with your manager":
+  // a STAR story about the candidate. Without these it fell to
+  // general_meeting_answer (profile forbidden) and the answer became a
+  // hypothetical "When I disagree, I would..." (live test 2026-11-29).
+  /\b(?:disagree(?:d|ment|ments)?|argument|argued|clash(?:ed)?)\b.{0,40}\b(?:teammates?|team ?mates?|colleagues?|co-?workers?|managers?|(?:tech|team) leads?|boss|stakeholders?|peers?|seniors?|juniors?|reviewers?|product manager|pm)\b/i,
+  /\btell me about (?:a|an|one|the|your)\s+(?:\w+\s+)?(?:disagreement|argument|mistake|setback|failure|conflict|tough decision|difficult decision|hard decision)\b/i,
   /\btell me about a time\b|\bdescribe a situation\b|\bexample of when\b|\bconflict\b|\bfailure\b|\bchallenge\b/i,
   // "biggest / greatest / proudest achievement/accomplishment", "what are you most
   // proud of", "your proudest/best work at <Company>" — an accomplishment probe

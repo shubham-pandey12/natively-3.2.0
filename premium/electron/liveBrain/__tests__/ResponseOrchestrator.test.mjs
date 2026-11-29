@@ -92,7 +92,8 @@ test('an answer decision writes once; a second decision cancels the streaming dr
     // Old answer stays visible (not outdated) until replacement emits first text.
     assert.deepEqual(calls.slice(1), [
         ['cancel', 'answer_corrected'],
-        ['write', { question: 'Use MongoDB for the catalog.', replacesAutomaticAnswer: true }],
+        // D21: the interrupted question is answered together with the correction.
+        ['write', { question: `${question} Use MongoDB for the catalog.`, replacesAutomaticAnswer: true }],
     ]);
     firstTextCallbacks[1]?.(clock.now());
     assert.equal(calls.at(-1)[0], 'replace');
@@ -1326,4 +1327,23 @@ test('a distinct new question during a cancelled answer keeps a separate intervi
     assert.equal(new Set(questions.map(([, value]) => value.questionId)).size, 2);
     assert.equal(questions.at(-1)[1].text, 'How would you design a URL shortener?');
     assert.equal(h.events.some(([kind]) => kind === 'replace'), false);
+});
+
+test('D21 a replacement after an interrupted writer answers the whole merged turn', async () => {
+    const h = interruptRig();
+    h.send({ type: 'decision', decisionId: 'd1', action: 'answer', question: 'Quickfire. Is HTTP stateless?', turnKey: 'c1:t0' });
+    h.runs[0].options.onFirstText(1);
+    h.send({ type: 'interviewer_speech_started' });
+    h.send({ type: 'interviewer_barge_in_candidate', text: 'TCP or UDP for video' });
+    await flush();
+    h.send({ type: 'decision', decisionId: 'd2', action: 'answer', question: 'TCP or UDP for video calls in one line.', turnKey: 'c1:t1' });
+    assert.equal(h.runs.length, 2);
+    assert.equal(h.runs[1].request.question, 'Quickfire. Is HTTP stateless? TCP or UDP for video calls in one line.');
+});
+
+test('a writer answer that never showed text is not merged into the next question', () => {
+    const h = interruptRig();
+    h.send({ type: 'decision', decisionId: 'd1', action: 'answer', question: 'What is a project that handled user traffic?', turnKey: 'c1:t0' });
+    h.send({ type: 'decision', decisionId: 'd2', action: 'answer', question: 'What was the hardest decision in that project?', turnKey: 'c1:t1' });
+    assert.equal(h.runs[1].request.question, 'What was the hardest decision in that project?');
 });

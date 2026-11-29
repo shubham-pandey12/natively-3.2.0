@@ -253,10 +253,12 @@ export class ResponseOrchestrator<Timer> {
                 if (!question) return;
                 if (!this.askPending && (isFillerOnly(question, true) || isNonQuestionTurn(question))) return;
                 const replacesAutomaticAnswer = this.current?.source === 'writer' && this.current.completedAt === undefined;
-                const turnCtx = this.buildContextForTurn(question, replacesAutomaticAnswer, event.turnKey, true);
+                // Same merged question the confirmed turn will use, so the draft can be adopted.
+                const draftQuestion = this.mergeWithInterrupted(this.current, question);
+                const turnCtx = this.buildContextForTurn(draftQuestion, replacesAutomaticAnswer, event.turnKey, true);
                 this.ports.answerWriter.prepareDraft?.({
                     turnKey: event.turnKey,
-                    question,
+                    question: draftQuestion,
                     ...(turnCtx ? { liveBrainNotebook: turnCtx.liveBrainNotebook, contextKey: turnCtx.contextKey } : {}),
                 });
                 break;
@@ -450,9 +452,14 @@ export class ResponseOrchestrator<Timer> {
                         : this.supersedeForNewTurn(true);
                 // An answer cut off before its first word has nothing to keep:
                 // marking it outdated only left an empty "Outdated answer" row.
-                const interrupted = previous?.cutOff && (previous.source === 'text' || previous.textShown)
-                    && !isUnrelatedNewTopicForClarification(question) ? previous : undefined;
-                const turnCtx = this.buildContextForTurn(question, replacesAutomaticAnswer, event.turnKey, false);
+                const interrupted = this.interruptedBy(previous, question);
+                // D21: the interrupted question was never answered, so the
+                // replacement answers the merged turn, not only the newest words
+                // ("Is HTTP stateless?" + "TCP or UDP…" lost the first part).
+                // Built before the pending clarification is cleared below.
+                const interruptedQuestion = interrupted ? this.openTurn?.question : undefined;
+                const writerQuestion = this.mergeWithInterrupted(previous, question);
+                const turnCtx = this.buildContextForTurn(writerQuestion, replacesAutomaticAnswer, event.turnKey, false);
                 const clarification = this.pendingClarification;
                 const answeringClarification = clarification && !isUnrelatedNewTopicForClarification(question);
                 this.pendingClarification = undefined;
@@ -460,14 +467,13 @@ export class ResponseOrchestrator<Timer> {
                 // An Ask's original question folds into its reply; any other
                 // still-open turn (interrupted, or answered with No action)
                 // stays in history so a follow-up can refer to it.
-                const interruptedQuestion = interrupted ? this.openTurn?.question : undefined;
                 if (this.openTurn && !answeringClarification && !interruptedQuestion) this.archiveTurn(this.openTurn);
                 this.openTurn = answeringClarification
                     ? { question: `${clarification.originalQuestion}\nClarification: ${clarification.clarification} ${question}` }
                     : { question: joinText(interruptedQuestion ?? '', question) };
                 this.closeTextResponse();
                 this.write(
-                    question,
+                    writerQuestion,
                     replacesAutomaticAnswer,
                     event.turnKey,
                     interrupted,
@@ -599,6 +605,20 @@ export class ResponseOrchestrator<Timer> {
      */
     endProviderTurn(): void {
         this.resetTurnState();
+    }
+
+    /** The answer a new turn cut off while it was showing text, if the new turn
+     *  continues it rather than starting an unrelated topic. */
+    private interruptedBy(previous: CurrentAnswer | undefined, question: string): CurrentAnswer | undefined {
+        return previous?.cutOff && (previous.source === 'text' || previous.textShown)
+            && !isUnrelatedNewTopicForClarification(question) ? previous : undefined;
+    }
+
+    /** D21: the question the replacement answers. An interrupted question was
+     *  never fully answered, so it is joined with the newest words. */
+    private mergeWithInterrupted(previous: CurrentAnswer | undefined, question: string): string {
+        const earlier = this.interruptedBy(previous, question) ? this.openTurn?.question : undefined;
+        return earlier ? joinText(earlier, question) : question;
     }
 
     private buildContextForTurn(

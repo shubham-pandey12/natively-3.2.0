@@ -330,7 +330,7 @@ import {
   type OverlayResizeDirection,
 } from '../lib/overlayCustomSize.mjs';
 import { decideResetCancel, resolveChatStreamToken, resolveChatStreamDone, resolveLiveAnswerBatch, resolveChatStreamSurfaceError, isStaleDesktopChatEvent, shouldApplyLiveAnswerDiscard } from '../lib/chatStreamGuard.mjs';
-import { keepsPartialOnDiscard, placeLiveBrainQuestion, replaceLiveBrainAnswer } from '../lib/liveBrainChat.mjs';
+import { keepsPartialOnDiscard, placeLiveBrainQuestion, replaceLiveBrainAnswer, settleLiveBrainAnswerRows } from '../lib/liveBrainChat.mjs';
 import { buildDirectWhatToSayPayload } from '../lib/directAssistWhatToSayPayload.mjs';
 import { resolveScreenshotPromptText, getScreenshotPresetPrompt } from '../lib/screenshotPrompt';
 import { chatFailureFromError, isProviderFailureSentence } from '../lib/chatFailure.mjs';
@@ -8307,6 +8307,9 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
         const generationId = (data as { generationId?: number }).generationId;
         if (generationId !== undefined) {
           bindAnswerRow(liveRowId ?? (streamingIntentRef.current === 'what_to_answer' ? streamingMsgIdRef.current : null), generationId);
+          // Never leave a blanked replacement row empty once the final answer is known.
+          const activeStreamId = streamingIntentRef.current === 'what_to_answer' ? streamingMsgIdRef.current : null;
+          setMessages((prev) => settleLiveBrainAnswerRows(prev, generationId, answerText, activeStreamId));
         }
       }),
     );

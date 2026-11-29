@@ -31,3 +31,9 @@ test('removes sound notes and talk about being interrupted', () => {
     assert.equal(plainLiveSpeech('It worked (laughs) in the end.'), 'It worked in the end.');
     assert.equal(plainLiveSpeech('I would let the team finish the migration first.'), 'I would let the team finish the migration first.');
 });
+
+test('turns typographic quotes and polished connectors into plain speech', () => {
+    assert.equal(plainLiveSpeech('I\u2019d use UDP. Therefore, it\u2019s \u201Cfast\u201D.'), "I'd use UDP. So, it's \"fast\".");
+    assert.equal(plainLiveSpeech('In order to scale, we added numerous nodes.'), 'To scale, we added many nodes.');
+    assert.equal(plainLiveSpeech('Use `it\u2019s` in code.'), 'Use `it\u2019s` in code.');
+});

@@ -31,7 +31,27 @@ const REPLACEMENTS: ReadonlyArray<readonly [RegExp, string]> = [
     [/\bensure\b/gi, 'make sure'],
     [/\bspearheaded\b/gi, 'led'],
     [/\bseamless(?:ly)?\b/gi, 'smooth'],
+    [/\bin order to\b/gi, 'to'],
+    [/\bprior to\b/gi, 'before'],
+    [/\bapproximately\b/gi, 'around'],
+    [/\bsubsequently\b/gi, 'then'],
+    [/\bconsequently\b/gi, 'so'],
+    [/\btherefore\b/gi, 'so'],
+    [/\badditionally\b/gi, 'also'],
+    [/\bfurthermore\b/gi, 'also'],
+    [/\bmoreover\b/gi, 'also'],
+    [/\bnumerous\b/gi, 'many'],
+    [/\bfacilitates\b/gi, 'helps'],
+    [/\bfacilitate\b/gi, 'help'],
+    [/\brobust\b/gi, 'strong'],
+    [/\bmitigated\b/gi, 'reduced'],
+    [/\bmitigate\b/gi, 'reduce'],
+    [/\bcommenced\b/gi, 'started'],
+    [/\bcommence\b/gi, 'start'],
 ];
+
+// Spoken text never needs typographic quotes; they read as written copy.
+const TYPOGRAPHIC: ReadonlyArray<readonly [RegExp, string]> = [[/[\u2018\u2019]/g, "'"], [/[\u201C\u201D]/g, '"']];
 
 const CONTROL_MESSAGE = /^\s*(?:(?:\*\*|__)?ask\s*:|\[\[ask\]\]|\[\[no_action\]\]|(?:\*\*|__)?no\s+action\.?(?:\*\*|__)?\s*$)/i;
 
@@ -54,6 +74,7 @@ function plainProse(text: string, atStart: boolean): string {
     for (const [pattern, replacement] of REPLACEMENTS) {
         out = out.replace(pattern, match => matchCase(match, replacement));
     }
+    for (const [pattern, replacement] of TYPOGRAPHIC) out = out.replace(pattern, replacement);
     return out;
 }
 

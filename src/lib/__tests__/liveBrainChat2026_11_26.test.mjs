@@ -90,3 +90,40 @@ test('the renderer keeps the partial on an interviewer interruption discard', as
   assert.match(ui, /if \(keepsPartialOnDiscard\(data\.reason\) && data\.generationId !== undefined\)/);
   assert.doesNotMatch(ui, /if \(data\.reason === 'answer_corrected' && data\.generationId !== undefined\)/);
 });
+
+test('settle: a blanked replacement row is removed when the answer landed in another row', async () => {
+  const { settleLiveBrainAnswerRows } = await import('../liveBrainChat.mjs');
+  const rows = [
+    { id: 'q', role: 'interviewer', text: 'Is HTTP stateless? TCP or UDP?' },
+    { id: 'old', role: 'system', text: '', isStreaming: true, whatToAnswerGeneration: 16 },
+    { id: 'new', role: 'system', text: 'UDP, because low delay matters more.', whatToAnswerGeneration: 16 },
+  ];
+  assert.deepEqual(settleLiveBrainAnswerRows(rows, 16, 'UDP, because low delay matters more.', null).map(r => r.id), ['q', 'new']);
+});
+
+test('settle: a blanked row is filled with the final text when nothing else shows it', async () => {
+  const { settleLiveBrainAnswerRows } = await import('../liveBrainChat.mjs');
+  const rows = [{ id: 'old', role: 'system', text: '', isStreaming: true, whatToAnswerGeneration: 16 }];
+  assert.deepEqual(settleLiveBrainAnswerRows(rows, 16, 'HTTP is stateless.', null),
+    [{ id: 'old', role: 'system', text: 'HTTP is stateless.', isStreaming: false, whatToAnswerGeneration: 16 }]);
+});
+
+test('settle: the row still streaming, asks, other generations and no-ops are untouched', async () => {
+  const { settleLiveBrainAnswerRows } = await import('../liveBrainChat.mjs');
+  const typing = [{ id: 'typing', role: 'system', text: '', isStreaming: true, whatToAnswerGeneration: 16 }];
+  assert.equal(settleLiveBrainAnswerRows(typing, 16, 'Answer', 'typing'), typing);
+  const ask = [{ id: 'ask', role: 'system', kind: 'ask', text: '', whatToAnswerGeneration: 16 }];
+  assert.equal(settleLiveBrainAnswerRows(ask, 16, 'Answer', null), ask);
+  const other = [{ id: 'x', role: 'system', text: '', whatToAnswerGeneration: 15 }];
+  assert.equal(settleLiveBrainAnswerRows(other, 16, 'Answer', null), other);
+  const full = [{ id: 'y', role: 'system', text: 'Done', whatToAnswerGeneration: 16 }];
+  assert.equal(settleLiveBrainAnswerRows(full, 16, 'Done', null), full);
+});
+
+test('settle: an empty final drops blank rows; a real final keeps exactly one row', async () => {
+  const { settleLiveBrainAnswerRows } = await import('../liveBrainChat.mjs');
+  const rows = [{ id: 'old', role: 'system', text: '  ', whatToAnswerGeneration: 16 }, { id: 'old2', role: 'system', text: '', whatToAnswerGeneration: 16 }];
+  assert.deepEqual(settleLiveBrainAnswerRows(rows, 16, '', null), []);
+  const filled = settleLiveBrainAnswerRows(rows, 16, 'Text', null);
+  assert.deepEqual(filled.map(r => [r.id, r.text]), [['old2', 'Text']]);
+});

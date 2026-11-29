@@ -76,3 +76,36 @@ export function replaceLiveBrainAnswer(messages, generationId, replacement) {
     }];
   });
 }
+
+/**
+ * A writer replacement blanks the interrupted answer row and rebinds it to the
+ * new generation. If the replacement's text then lands in a different row
+ * (its tokens can arrive before the replacement message), or arrives only as a
+ * final payload, the blanked row stayed empty and "Answer ready" showed with no
+ * answer (live test 2026-11-29). Once the final answer of `generationId` is
+ * known, an empty row of that generation is removed when another row already
+ * shows the answer, or filled with the final text otherwise. The row still
+ * being streamed (`activeStreamId`) is never touched; its stream owns it.
+ * Returns `messages` itself when nothing changes.
+ */
+export function settleLiveBrainAnswerRows(messages, generationId, finalText, activeStreamId) {
+  const text = typeof finalText === 'string' ? finalText.trim() : '';
+  const isEmptyRow = (message) => message.whatToAnswerGeneration === generationId
+    && message.id !== activeStreamId
+    && message.kind !== 'ask'
+    && !(typeof message.text === 'string' && message.text.trim());
+  const empty = messages.filter(isEmptyRow);
+  if (!empty.length) return messages;
+  const shown = messages.some((message) => message.whatToAnswerGeneration === generationId
+    && !isEmptyRow(message));
+  if (shown || !text) {
+    // Nothing to put in an empty row: drop it rather than leave a blank answer.
+    return messages.filter((message) => !isEmptyRow(message));
+  }
+  const keep = empty[empty.length - 1];
+  return messages.flatMap((message) => {
+    if (!isEmptyRow(message)) return [message];
+    if (message !== keep) return [];
+    return [{ ...message, text: finalText, isStreaming: false }];
+  });
+}
