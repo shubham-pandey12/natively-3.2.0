@@ -85,6 +85,22 @@ test('writer prompt carries none of the contradicting base-prompt rules and lets
     assert.match(prompt, /Always give the interviewer exactly what they asked for/);
 });
 
+test('writer prompt carries the spoken anti-AI patterns from the humanize skill, not the skill itself', () => {
+    for (const rule of [
+        'Do not end with a balancing "but" or "though" line',
+        'Do not use the same shape every time.',
+        'Mix very short sentences with longer ones',
+        'Do not explain every step.',
+        'Use the real number of points.',
+        'No neat wrap-up or feel-good line.',
+    ]) {
+        assert.ok(LIVE_BRAIN_WRITER_SYSTEM_PROMPT.includes(rule), rule);
+    }
+    // The skill's standing rule forbids invented details, which contradicts the background rule.
+    assert.doesNotMatch(LIVE_BRAIN_WRITER_SYSTEM_PROMPT, /Never invent details/i);
+    assert.doesNotMatch(LIVE_BRAIN_WRITER_SYSTEM_PROMPT, /Humanize AI Text/);
+});
+
 test('stripAppDefaultLength removes only the app default length block', () => {
     const user = [
         '<evidence source_type="RESUME">resume</evidence>',
