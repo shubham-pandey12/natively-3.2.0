@@ -127,3 +127,40 @@ test('settle: an empty final drops blank rows; a real final keeps exactly one ro
   const filled = settleLiveBrainAnswerRows(rows, 16, 'Text', null);
   assert.deepEqual(filled.map(r => [r.id, r.text]), [['old2', 'Text']]);
 });
+
+test('visible: the interrupted-replacement case that showed nothing now shows the final answer', async () => {
+  const { ensureLiveBrainAnswerVisible, replaceLiveBrainAnswer } = await import('../liveBrainChat.mjs');
+  // Live test 2026-11-29: answer 8 was cut off, answer 9 replaced it and finished with no visible row.
+  let rows = [
+    { id: 'q', role: 'interviewer', text: 'If that CMS got ten times the traffic… Let\'s do a quick design exercise.' },
+    { id: 'a8', role: 'system', text: 'I think the deal', whatToAnswerGeneration: 8 },
+  ];
+  rows = replaceLiveBrainAnswer(rows, 9, { previousGenerationId: 8, writer: true });
+  assert.equal(rows[1].text, '');
+  const final = 'I would separate creating a link from opening it.';
+  const { messages, action } = ensureLiveBrainAnswerVisible(rows, 9, final, null);
+  assert.equal(action, 'filled');
+  assert.deepEqual(messages.map(r => [r.id, r.text, r.isStreaming ?? false]), [['q', rows[0].text, false], ['a8', final, false]]);
+});
+
+test('visible: no row at all for the generation gets the answer appended as its own row', async () => {
+  const { ensureLiveBrainAnswerVisible } = await import('../liveBrainChat.mjs');
+  const rows = [{ id: 'q', role: 'interviewer', text: 'Design a URL shortener.' }];
+  const { messages, action } = ensureLiveBrainAnswerVisible(rows, 9, 'Two paths, create and redirect.', null);
+  assert.equal(action, 'inserted');
+  assert.deepEqual(messages.at(-1), { id: 'live-brain-final-9', role: 'system', intent: 'what_to_answer',
+    text: 'Two paths, create and redirect.', isStreaming: false, whatToAnswerGeneration: 9 });
+});
+
+test('visible: a shown answer, an empty final, an ask and a row the stream still owns are left alone', async () => {
+  const { ensureLiveBrainAnswerVisible } = await import('../liveBrainChat.mjs');
+  const shown = [{ id: 'a', role: 'system', text: 'Done', whatToAnswerGeneration: 9 }];
+  assert.deepEqual(ensureLiveBrainAnswerVisible(shown, 9, 'Done', null), { messages: shown, action: 'none' });
+  const blank = [{ id: 'a', role: 'system', text: '', whatToAnswerGeneration: 9 }];
+  assert.deepEqual(ensureLiveBrainAnswerVisible(blank, 9, '   ', null), { messages: blank, action: 'none' });
+  assert.deepEqual(ensureLiveBrainAnswerVisible(blank, 9, 'Text', 'a'), { messages: blank, action: 'streaming' });
+  const ask = [{ id: 'k', role: 'system', kind: 'ask', text: '', whatToAnswerGeneration: 9 }];
+  const out = ensureLiveBrainAnswerVisible(ask, 9, 'Text', null);
+  assert.equal(out.action, 'inserted');
+  assert.equal(out.messages[0], ask[0]);
+});

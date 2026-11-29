@@ -330,7 +330,8 @@ import {
   type OverlayResizeDirection,
 } from '../lib/overlayCustomSize.mjs';
 import { decideResetCancel, resolveChatStreamToken, resolveChatStreamDone, resolveLiveAnswerBatch, resolveChatStreamSurfaceError, isStaleDesktopChatEvent, shouldApplyLiveAnswerDiscard } from '../lib/chatStreamGuard.mjs';
-import { keepsPartialOnDiscard, placeLiveBrainQuestion, replaceLiveBrainAnswer, settleLiveBrainAnswerRows } from '../lib/liveBrainChat.mjs';
+import { requestRevealFrame, cancelRevealFrame } from '../lib/revealFrame.mjs';
+import { ensureLiveBrainAnswerVisible, keepsPartialOnDiscard, placeLiveBrainQuestion, replaceLiveBrainAnswer, settleLiveBrainAnswerRows } from '../lib/liveBrainChat.mjs';
 import { buildDirectWhatToSayPayload } from '../lib/directAssistWhatToSayPayload.mjs';
 import { resolveScreenshotPromptText, getScreenshotPresetPrompt } from '../lib/screenshotPrompt';
 import { chatFailureFromError, isProviderFailureSentence } from '../lib/chatFailure.mjs';
@@ -5586,7 +5587,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       // no-op-ing on a detached node — but there's no reason to leave a
       // dangling rAF around.
       if (streamingRafRef.current !== null) {
-        cancelAnimationFrame(streamingRafRef.current);
+        cancelRevealFrame(streamingRafRef.current);
         streamingRafRef.current = null;
       }
       revealTickerMsgIdRef.current = null;
@@ -6200,7 +6201,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
   // queueToken's shouldFlushPreviousStream branch on the main path).
   const forceFinalizeStaleRagStream = useCallback(() => {
     if (ragChunkRafRef.current !== null) {
-      cancelAnimationFrame(ragChunkRafRef.current);
+      cancelRevealFrame(ragChunkRafRef.current);
       ragChunkRafRef.current = null;
     }
     const fullText = ragArrivedTextRef.current;
@@ -6710,7 +6711,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       }
       return;
     }
-    streamingRafRef.current = requestAnimationFrame(revealTick);
+    streamingRafRef.current = requestRevealFrame(revealTick);
   }, [paintRevealedNow, commitRevealedCodeText, sealPendingStream, followStreamBottom]);
 
   // Ensure the reveal ticker is running for `msgId`. A new msgId resets the
@@ -6762,7 +6763,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       paintRevealedNow();
     }
     if (streamingRafRef.current === null) {
-      streamingRafRef.current = requestAnimationFrame(revealTick);
+      streamingRafRef.current = requestRevealFrame(revealTick);
     }
   }, [revealTick, paintRevealedNow]);
 
@@ -6821,7 +6822,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       if (!pending || pending.msgId !== msgId) return;
       pendingFinalizeRef.current = null;
       if (streamingRafRef.current !== null) {
-        cancelAnimationFrame(streamingRafRef.current);
+        cancelRevealFrame(streamingRafRef.current);
         streamingRafRef.current = null;
       }
       streamingNodeRef.current = null;
@@ -6875,7 +6876,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       if (!pending || pending.msgId !== msgId) return;
       pendingFinalizeRef.current = null;
       if (streamingRafRef.current !== null) {
-        cancelAnimationFrame(streamingRafRef.current);
+        cancelRevealFrame(streamingRafRef.current);
         streamingRafRef.current = null;
       }
       streamingNodeRef.current = null;
@@ -6929,7 +6930,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       streamingIntentRef.current = null;
       streamingRenderModeRef.current = 'imperative';
       if (streamingRafRef.current !== null) {
-        cancelAnimationFrame(streamingRafRef.current);
+        cancelRevealFrame(streamingRafRef.current);
         streamingRafRef.current = null;
       }
       if (streamingCodeRafRef.current !== null) {
@@ -6992,7 +6993,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       const flippedMidStream = streamingRenderModeRef.current !== 'react-code' && streamingMsgIdRef.current !== null;
       streamingRenderModeRef.current = 'react-code';
       if (streamingRafRef.current !== null) {
-        cancelAnimationFrame(streamingRafRef.current);
+        cancelRevealFrame(streamingRafRef.current);
         streamingRafRef.current = null;
       }
       // The imperative node held everything revealed so far, and React state
@@ -7120,7 +7121,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     // Cancel any pending markdown RAF — the final-answer setMessages is
     // about to take ownership of the row with fully rendered content.
     if (streamingRafRef.current !== null) {
-      cancelAnimationFrame(streamingRafRef.current);
+      cancelRevealFrame(streamingRafRef.current);
       streamingRafRef.current = null;
     }
     // Defensive: flushToken is the shared "wipe all imperative streaming
@@ -7262,7 +7263,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     if (!failure) settleScreenshotRetry(active.screenshotAttemptId, 'cancelled');
     if (streamingMsgIdRef.current === active.placeholderId) {
       if (streamingRafRef.current !== null) {
-        cancelAnimationFrame(streamingRafRef.current);
+        cancelRevealFrame(streamingRafRef.current);
         streamingRafRef.current = null;
       }
       if (streamingCodeRafRef.current !== null) {
@@ -7778,7 +7779,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
         const finalTextDiverges = Boolean(text) && text !== bufferedText;
         if (STREAM_RENDER_CONFIG.flushImmediatelyOnComplete || finalTextDiverges) {
           if (streamingRafRef.current !== null) {
-            cancelAnimationFrame(streamingRafRef.current);
+            cancelRevealFrame(streamingRafRef.current);
             streamingRafRef.current = null;
           }
           streamingNodeRef.current = null;
@@ -7867,7 +7868,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       streamingNodeRef.current = null;
       streamingRenderModeRef.current = 'imperative';
       if (streamingRafRef.current !== null) {
-        cancelAnimationFrame(streamingRafRef.current);
+        cancelRevealFrame(streamingRafRef.current);
         streamingRafRef.current = null;
       }
       if (streamingCodeRafRef.current !== null) {
@@ -7902,7 +7903,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     streamingIntentRef.current = null;
     streamingRenderModeRef.current = 'imperative';
     if (streamingRafRef.current !== null) {
-      cancelAnimationFrame(streamingRafRef.current);
+      cancelRevealFrame(streamingRafRef.current);
       streamingRafRef.current = null;
     }
     if (streamingCodeRafRef.current !== null) {
@@ -8265,6 +8266,39 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       }),
     );
 
+    // Live Brain safety net (2026-11-29): a writer replacement could finish
+    // with its answer stored and "Answer ready" shown but no visible row. Once
+    // no What-to-Answer stream is open, make sure the finished answer of this
+    // generation is on screen; when it had to be repaired, say so in the log
+    // (renderer warnings reach natively_debug.log) so the cause can be traced.
+    const liveBrainVisibilityTimers = new Set<ReturnType<typeof setTimeout>>();
+    cleanups.push(() => {
+      liveBrainVisibilityTimers.forEach(clearTimeout);
+      liveBrainVisibilityTimers.clear();
+    });
+    const ensureLiveBrainAnswerShown = (generationId: number, answerText: string, attempt = 0) => {
+      const timer = setTimeout(() => {
+        liveBrainVisibilityTimers.delete(timer);
+        if (closedLiveBrainGenIdsRef.current.has(generationId) || !activeLiveBrainGenIdsRef.current.has(generationId)) return;
+        const newest = liveAnswerGenIdRef.current;
+        if (typeof newest === 'number' && newest > generationId) return;
+        if (streamingIntentRef.current === 'what_to_answer' && streamingMsgIdRef.current) {
+          if (attempt < 60) ensureLiveBrainAnswerShown(generationId, answerText, attempt + 1);
+          return;
+        }
+        let reported = false;
+        setMessages((prev) => {
+          const result = ensureLiveBrainAnswerVisible(prev, generationId, answerText, null);
+          if ((result.action === 'filled' || result.action === 'inserted') && !reported) {
+            reported = true;
+            console.warn(`[LiveBrain:overlay] final answer was not visible; ${result.action} it`, { generationId, chars: answerText.length });
+          }
+          return result.messages;
+        });
+      }, attempt === 0 ? 250 : 1000);
+      liveBrainVisibilityTimers.add(timer);
+    };
+
     cleanups.push(
       window.electronAPI.onIntelligenceSuggestedAnswer((data) => {
         if (activeDirectAssistRef.current) return;
@@ -8310,6 +8344,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
           // Never leave a blanked replacement row empty once the final answer is known.
           const activeStreamId = streamingIntentRef.current === 'what_to_answer' ? streamingMsgIdRef.current : null;
           setMessages((prev) => settleLiveBrainAnswerRows(prev, generationId, answerText, activeStreamId));
+          if (activeLiveBrainGenIdsRef.current.has(generationId)) ensureLiveBrainAnswerShown(generationId, answerText);
         }
       }),
     );
@@ -8354,7 +8389,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
           streamingRenderModeRef.current = 'imperative';
           eagerCodeExpansionHoldRef.current = false;
           if (streamingRafRef.current !== null) {
-            cancelAnimationFrame(streamingRafRef.current);
+            cancelRevealFrame(streamingRafRef.current);
             streamingRafRef.current = null;
           }
           if (streamingCodeRafRef.current !== null) {
@@ -9112,7 +9147,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
         streamingRenderModeRef.current = 'imperative';
         eagerCodeExpansionHoldRef.current = false;
         if (streamingRafRef.current !== null) {
-          cancelAnimationFrame(streamingRafRef.current);
+          cancelRevealFrame(streamingRafRef.current);
           streamingRafRef.current = null;
         }
         if (streamingCodeRafRef.current !== null) {
@@ -9571,7 +9606,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
         // Instant path (flushImmediatelyOnComplete=true, finalText diverged,
         // or there was no live row to defer at all).
         if (streamingRafRef.current !== null) {
-          cancelAnimationFrame(streamingRafRef.current);
+          cancelRevealFrame(streamingRafRef.current);
           streamingRafRef.current = null;
         }
         if (streamingCodeRafRef.current !== null) {
@@ -9761,7 +9796,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     // paint step, no separate render call needed.
     const cancelRagChunkRaf = () => {
       if (ragChunkRafRef.current !== null) {
-        cancelAnimationFrame(ragChunkRafRef.current);
+        cancelRevealFrame(ragChunkRafRef.current);
         ragChunkRafRef.current = null;
       }
     };
@@ -9793,7 +9828,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
         commitRagText(fullText.slice(0, pacer.revealedLen));
       }
       if (pacer.revealedLen < fullText.length) {
-        ragChunkRafRef.current = requestAnimationFrame(ragRevealTick);
+        ragChunkRafRef.current = requestRevealFrame(ragRevealTick);
         return;
       }
       // Caught up to everything that has arrived. If the provider hasn't
@@ -9825,7 +9860,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     };
     const ensureRagRevealTicker = () => {
       if (ragChunkRafRef.current === null) {
-        ragChunkRafRef.current = requestAnimationFrame(ragRevealTick);
+        ragChunkRafRef.current = requestRevealFrame(ragRevealTick);
       }
     };
     // Stream-end flush: any backlog still un-revealed must appear INSTANTLY,
@@ -10089,7 +10124,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
         streamingTextRef.current = '';
         streamingNodeRef.current = null;
         if (streamingRafRef.current !== null) {
-          cancelAnimationFrame(streamingRafRef.current);
+          cancelRevealFrame(streamingRafRef.current);
           streamingRafRef.current = null;
         }
         pinAnswerPanel();
@@ -10405,7 +10440,7 @@ Provide only the answer, nothing else.`;
     streamingNodeRef.current = null;
     streamingRenderModeRef.current = 'imperative';
     if (streamingRafRef.current !== null) {
-      cancelAnimationFrame(streamingRafRef.current);
+      cancelRevealFrame(streamingRafRef.current);
       streamingRafRef.current = null;
     }
     if (streamingCodeRafRef.current !== null) {

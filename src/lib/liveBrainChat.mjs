@@ -88,6 +88,40 @@ export function replaceLiveBrainAnswer(messages, generationId, replacement) {
  * being streamed (`activeStreamId`) is never touched; its stream owns it.
  * Returns `messages` itself when nothing changes.
  */
+/**
+ * Safety net run after a Live Brain answer has finished streaming. A writer
+ * replacement whose interrupted answer was cut off just after it started could
+ * finish with its text stored and "Answer ready" shown, but no visible row
+ * (live test 2026-11-29: a 984-character design answer never appeared). Once
+ * the stream no longer owns any row of `generationId`:
+ *  - a row of that generation with text: nothing to do ('none');
+ *  - a blank row of that generation: it gets the final text ('filled');
+ *  - no row at all: the answer is appended as its own row ('inserted').
+ * While `activeStreamId` is one of that generation's rows the stream still
+ * owns it, so the caller retries later ('streaming'). Asks are never touched.
+ */
+export function ensureLiveBrainAnswerVisible(messages, generationId, finalText, activeStreamId) {
+  const text = typeof finalText === 'string' ? finalText.trim() : '';
+  if (!text) return { messages, action: 'none' };
+  const rows = messages.filter((message) => message.whatToAnswerGeneration === generationId && message.kind !== 'ask');
+  if (rows.some((message) => typeof message.text === 'string' && message.text.trim())) return { messages, action: 'none' };
+  if (activeStreamId && rows.some((message) => message.id === activeStreamId)) return { messages, action: 'streaming' };
+  const blank = rows[rows.length - 1];
+  if (blank) {
+    return {
+      messages: messages.map((message) => message === blank ? { ...message, text: finalText, isStreaming: false } : message),
+      action: 'filled',
+    };
+  }
+  return {
+    messages: [...messages, {
+      id: `live-brain-final-${generationId}`, role: 'system', intent: 'what_to_answer',
+      text: finalText, isStreaming: false, whatToAnswerGeneration: generationId,
+    }],
+    action: 'inserted',
+  };
+}
+
 export function settleLiveBrainAnswerRows(messages, generationId, finalText, activeStreamId) {
   const text = typeof finalText === 'string' ? finalText.trim() : '';
   const isEmptyRow = (message) => message.whatToAnswerGeneration === generationId

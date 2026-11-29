@@ -23658,6 +23658,21 @@ export function initializeIpcHandlers(appState: AppState): void {
       }
     });
 
+    // Replay What-to-Answer overlay events into the calling window, in order, so
+    // a Live Brain event sequence from a debug log can be reproduced in the
+    // real renderer (2026-11-29, empty answer after a writer replacement).
+    // Test-only: registered under NATIVELY_E2E=1 and limited to these channels.
+    safeHandle('__e2e__:emit-overlay-events', async (event, steps: Array<{ channel: string; payload: unknown; delayMs?: number }>) => {
+      const allowed = new Set(['intelligence-what-to-answer-question', 'intelligence-token-batch', 'intelligence-suggested-answer', 'intelligence-suggested-answer-discard']);
+      for (const step of Array.isArray(steps) ? steps : []) {
+        if (!allowed.has(step?.channel)) return { success: false, error: `channel not allowed: ${String(step?.channel)}` };
+        if (step.delayMs) await new Promise((resolve) => setTimeout(resolve, Math.min(10_000, Math.max(0, step.delayMs!))));
+        if (event.sender.isDestroyed()) return { success: false, error: 'window closed' };
+        event.sender.send(step.channel, step.payload);
+      }
+      return { success: true };
+    });
+
     // Fail the next N live-index embedding batches (LiveRAGIndexer fault injection).
     safeHandle('__e2e__:fail-live-embeds', async (_event, n: number) => {
       (globalThis as any).__nativelyE2eFailLiveEmbeds = Math.max(0, Number(n) || 0);

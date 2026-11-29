@@ -18,3 +18,9 @@ export declare function settleLiveBrainAnswerRows<M extends { id: string; text?:
   finalText: string | undefined,
   activeStreamId: string | null | undefined,
 ): M[];
+export declare function ensureLiveBrainAnswerVisible<M extends { id: string; text?: string; isStreaming?: boolean; kind?: string; whatToAnswerGeneration?: number }>(
+  messages: M[],
+  generationId: number,
+  finalText: string | undefined,
+  activeStreamId: string | null | undefined,
+): { messages: M[]; action: 'none' | 'streaming' | 'filled' | 'inserted' };
