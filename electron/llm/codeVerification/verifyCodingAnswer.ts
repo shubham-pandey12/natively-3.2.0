@@ -67,14 +67,38 @@ const emptyVerdict = (skipReason: NonNullable<Verdict['skipReason']>, language?:
   passed: false, skipped: true, skipReason, language, results: [], total: 0, passedCount: 0,
 });
 
+// The code could not be parsed or compiled: true whatever the harness called.
+const BROKEN_CODE_RE = /\b(?:SyntaxError|IndentationError|TabError)\b|\berror:|compil(?:e|ation) (?:error|failed)/i;
+
+/**
+ * A failure blames the code only when the harness knows it called the code the
+ * way the problem means. Otherwise the run says nothing about the code:
+ *  - a guessed entry (no spec) may be the wrong function or a nested helper;
+ *  - the smoke case calls the entry with NO arguments, so any real solution
+ *    crashes on its first parameter access;
+ *  - a problem example read off the screen may pass arguments in the wrong
+ *    order or shape (a design problem's ["Cashier","getBill"] list), which
+ *    crashes the call.
+ * Code that does not parse or compile is broken in every one of those cases.
+ */
+const blamesCode = (r: RunResult, entryFromSpec: boolean): boolean => {
+  if (r.status === 'pass' || r.unverifiable) return true;
+  if (r.status === 'error' && BROKEN_CODE_RE.test(r.error || '')) return true;
+  if (!entryFromSpec || r.case.source === 'smoke') return false;
+  return !(r.case.source === 'problem' && r.status === 'error');
+};
+
 /** Run all cases, short-circuiting the verdict shape. */
 const executeAll = async (
   language: VerifyLanguage, code: string, entry: string, cases: TestCase[], run: RunCaseFn, hints?: StructHints,
+  entryFromSpec = true,
 ): Promise<Verdict> => {
   const results: RunResult[] = [];
   for (const tc of cases) {
-    const r = await run(language, code, entry, tc, hints);
+    const ran = await run(language, code, entry, tc, hints);
+    const r = blamesCode(ran, entryFromSpec) ? ran : { ...ran, unverifiable: true };
     results.push(r);
+    if (r !== ran) continue;
     // The rest would hit the same wall (every case compiles the same code with
     // the same toolchain); don't hold a runner slot for N more timeouts.
     if (r.unverifiable) break;
@@ -218,12 +242,13 @@ export const verifyCodingAnswer = async (opts: VerifyCodingOptions): Promise<Ver
         reOk = reRes.status === 'pass';
         emit('code_correction_reverified', { passed: reOk });
       }
+      if (!reOk) return { verdict: sqlVerdict };
       return {
         verdict: sqlVerdict,
         corrected: {
           answer: correctedSqlAnswer,
-          reVerifiedPassed: reOk,
-          note: reOk ? 'Corrected: the previous query returned a different result set.' : 'The previous query was wrong; this revision may still need review.',
+          reVerifiedPassed: true,
+          note: 'Corrected: the previous query returned a different result set.',
         },
       };
     }
@@ -240,6 +265,7 @@ export const verifyCodingAnswer = async (opts: VerifyCodingOptions): Promise<Ver
     }
 
     // Entry: spec wins; otherwise best-effort guess from the code.
+    const entryFromSpec = Boolean(spec?.entry);
     const entry = spec?.entry || guessEntry(codeBlock.code, language);
     if (!entry) {
       emit('code_verify_skipped', { reason: 'no_entry', language });
@@ -264,7 +290,7 @@ export const verifyCodingAnswer = async (opts: VerifyCodingOptions): Promise<Ver
     const hints: StructHints = { argTypes: spec?.argTypes, retType: spec?.retType };
 
     const t0 = nowMs();
-    let verdict = await executeAll(language, codeBlock.code, entry, cases, run, hints);
+    let verdict = await executeAll(language, codeBlock.code, entry, cases, run, hints, entryFromSpec);
     emit('code_executed', { language, backend: 'local', ms: nowMs() - t0, total: verdict.total, passed: verdict.passedCount });
     if (verdict.skipped) {
       emit('code_verify_skipped', { reason: 'unverifiable', language });
@@ -300,15 +326,19 @@ export const verifyCodingAnswer = async (opts: VerifyCodingOptions): Promise<Ver
     if (correctedCode.code) {
       // Prefer the corrected spec's hints if it re-declared them, else reuse.
       const reHints: StructHints = { argTypes: correctedSpec.spec?.argTypes ?? hints.argTypes, retType: correctedSpec.spec?.retType ?? hints.retType };
-      const reVerdict = await executeAll(language, correctedCode.code, correctedEntry, cases, run, reHints);
+      const reVerdict = await executeAll(language, correctedCode.code, correctedEntry, cases, run, reHints,
+        Boolean(correctedSpec.spec?.entry) || entryFromSpec);
       reVerifiedPassed = reVerdict.passed;
       emit('code_correction_reverified', { passed: reVerifiedPassed, total: reVerdict.total });
     }
 
+    // A revision that does not pass the same cases is not shown: it replaces
+    // the answer the user is reading, and an unproven rewrite of a possibly
+    // correct answer is worse than the original with a warning.
+    if (!reVerifiedPassed) return { verdict };
+
     const f = verdict.firstFailure;
-    const note = reVerifiedPassed
-      ? `Corrected: the previous code ${f.status === 'error' ? 'failed to run' : `returned ${renderValue(f.actual)} for input ${renderValue(f.case.input)}`}.`
-      : `The previous code ${f.status === 'error' ? 'failed to run' : `was wrong for input ${renderValue(f.case.input)}`}; this revision may still need review.`;
+    const note = `Corrected: the previous code ${f.status === 'error' ? 'failed to run' : `returned ${renderValue(f.actual)} for input ${renderValue(f.case.input)}`}.`;
 
     return { verdict, corrected: { answer: correctedAnswer, reVerifiedPassed, note } };
   } catch (e: any) {
@@ -338,6 +368,10 @@ const guessEntry = (code: string, language: VerifyLanguage): string => {
     return defs.find(n => !n.startsWith('_')) || defs[0] || '';
   }
   if (language === 'javascript' || language === 'typescript') {
+    // `var name = function(` (LeetCode's JS stub) must win over a named helper
+    // nested inside it, which the driver cannot reach.
+    const assigned = code.match(/(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s+)?function\b/);
+    if (assigned) return assigned[1];
     const fn = code.match(/function\s+([A-Za-z_$][\w$]*)\s*\(/);
     if (fn) return fn[1];
     const arrow = code.match(/(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?\(/);

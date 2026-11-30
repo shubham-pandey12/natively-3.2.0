@@ -289,7 +289,12 @@ export const runCase = async (
 
     const parsed = parseDriverResult(raw.stdout);
     if (!parsed.found) {
-      // No sentinel result => a compile/runtime error (or entry-not-found).
+      // The driver could not find the entry: the harness guessed the wrong
+      // function, which says nothing about the code.
+      if (raw.code === 3 && /entry not found/.test(raw.stderr)) {
+        return unverifiable(tc, trunc(raw.stderr), raw.ms);
+      }
+      // No sentinel result => a compile/runtime error.
       const errText = trunc(raw.stderr) || `exited with code ${raw.code ?? 'unknown'}`;
       return { case: tc, status: 'error', stdout: trunc(raw.stdout), error: errText, ms: raw.ms };
     }

@@ -59,16 +59,15 @@ describe('verifyCodingAnswer — verdicts via fake runner', () => {
     assert.match(out.corrected.note, /Corrected/);
   });
 
-  test('fail then a STILL-WRONG correction → corrected present but reVerifiedPassed false + review note', async () => {
+  test('fail then a STILL-WRONG correction → not shown, the original answer stays', async () => {
     const out = await verifyCodingAnswer({
       answer: answerWithSpec('def f(x): return x+1'),
       runCase: fakeRunner((_c, tc) => ({ case: tc, status: 'fail', stdout: '', actual: 1, error: 'wrong', ms: 1 })),
       languageAvailable: async () => true,
       correct: async () => answerWithSpec('def f(x): return x+2  # still wrong'),
     });
-    assert.ok(out.corrected);
-    assert.equal(out.corrected.reVerifiedPassed, false);
-    assert.match(out.corrected.note, /review/i);
+    assert.equal(out.corrected, undefined);
+    assert.equal(out.verdict.passed, false);
   });
 
   test('correction is attempted at most ONCE (no loop) even if still failing', async () => {
@@ -187,5 +186,76 @@ describe('verifyCodingAnswer — REAL end-to-end (local sandbox)', async () => {
     // entry guessed = add ; case parsed from problem.
     assert.equal(out.verdict.passed, true, JSON.stringify(out.verdict));
     assert.ok(out.verdict.results.some(r => r.case.source === 'problem'));
+  });
+});
+
+// A failure blames the code only when the harness knows it called the code the
+// way the problem means; every other failure is "unverified", never a reason to
+// rewrite the user's answer.
+describe('verifyCodingAnswer — harness mistakes never blame the code', () => {
+  const crash = (tc) => ({ case: tc, status: 'error', stdout: '', error: "TypeError: Cannot read properties of undefined (reading 'length')", ms: 1 });
+  const fence = (code, lang = 'javascript') => '```' + lang + '\n' + code + '\n```';
+  const neverCorrect = async () => { throw new Error('correction must not run'); };
+
+  test('no spec, no examples: the no-argument smoke call crashing is not a failure', async () => {
+    const out = await verifyCodingAnswer({
+      answer: fence('var f = function(nums) { return nums.length; };'),
+      runCase: async (_l, _c, _e, tc) => crash(tc),
+      languageAvailable: async () => true,
+      correct: neverCorrect,
+    });
+    assert.equal(out.verdict.skipped, true);
+    assert.equal(out.verdict.skipReason, 'unverifiable');
+    assert.equal(out.corrected, undefined);
+  });
+
+  test('guessed entry: a wrong value on a screen example is not a failure', async () => {
+    const out = await verifyCodingAnswer({
+      answer: fence('var f = function(a, b) { return a - b; };'),
+      question: 'Input: b = 3, a = 5 Output: 2',
+      runCase: async (_l, _c, _e, tc) => ({ case: tc, status: 'fail', stdout: '', actual: -2, ms: 1 }),
+      languageAvailable: async () => true,
+      correct: neverCorrect,
+    });
+    assert.equal(out.verdict.passed, false);
+    assert.equal(out.corrected, undefined);
+  });
+
+  test('spec entry: a screen example that crashes the call is not a failure', async () => {
+    const out = await verifyCodingAnswer({
+      answer: answerWithSpec('def f(x): return x', 'f', 'python', '[]'),
+      question: 'Input: ["Cashier","getBill"] [[3,50],[[1],[2]]] Output: [null,500.0]',
+      runCase: async (_l, _c, _e, tc) => crash(tc),
+      languageAvailable: async () => true,
+      correct: neverCorrect,
+    });
+    assert.equal(out.corrected, undefined);
+    assert.equal(out.verdict.skipReason, 'unverifiable');
+  });
+
+  test('a syntax error is always the code, even with a guessed entry and no examples', async () => {
+    let corrected = 0;
+    const out = await verifyCodingAnswer({
+      answer: fence('var f = function(nums) { return nums.length, };'),
+      runCase: async (_l, code, _e, tc) => code.includes('FIXED')
+        ? { case: tc, status: 'pass', stdout: '', ms: 1 }
+        : { case: tc, status: 'error', stdout: '', error: 'SyntaxError: Unexpected token }', ms: 1 },
+      languageAvailable: async () => true,
+      correct: async () => { corrected++; return fence('var f = function(nums) { return nums.length; }; // FIXED'); },
+    });
+    assert.equal(out.verdict.passed, false);
+    assert.equal(corrected, 1);
+    assert.equal(out.corrected?.reVerifiedPassed, true);
+  });
+
+  test('spec entry: a model case returning the wrong value still drives a correction', async () => {
+    let corrected = 0;
+    await verifyCodingAnswer({
+      answer: answerWithSpec('def f(x): return x+1'),
+      runCase: async (_l, _c, _e, tc) => ({ case: tc, status: 'fail', stdout: '', actual: 3, ms: 1 }),
+      languageAvailable: async () => true,
+      correct: async () => { corrected++; return answerWithSpec('def f(x): return x+1'); },
+    });
+    assert.equal(corrected, 1);
   });
 });

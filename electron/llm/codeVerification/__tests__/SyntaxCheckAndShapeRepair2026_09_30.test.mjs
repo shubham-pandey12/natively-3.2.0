@@ -177,3 +177,25 @@ describe('coding repairs follow the turn shape', () => {
     assert.doesNotMatch(wta, /full section shape/);
   });
 });
+
+describe('JS entry guess', () => {
+  const run = async (code) => {
+    let seen = null;
+    await verifyCodingAnswer({
+      answer: '```javascript\n' + code + '\n```',
+      languageAvailable: async () => true,
+      runCase: async (_l, _c, entry, tc) => { seen = entry; return { case: tc, status: 'pass', stdout: '', ms: 1 }; },
+    });
+    return seen;
+  };
+
+  test('var name = function wins over a nested named helper', async () => {
+    const code = 'var smallestUniqueSubarray = function(nums) {\n  function hasUnique(len) { return true; }\n  return 1;\n};';
+    assert.equal(await run(code), 'smallestUniqueSubarray');
+  });
+
+  test('a for loop is never the entry', async () => {
+    const code = 'class Cashier {\n  getBill(p) {\n    for (let i = 0; i < p.length; i++) {}\n    return 0;\n  }\n}';
+    assert.equal(await run(code), 'getBill');
+  });
+});
