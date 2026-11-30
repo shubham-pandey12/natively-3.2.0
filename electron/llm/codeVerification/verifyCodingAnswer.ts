@@ -51,12 +51,17 @@ export interface VerifyCodingOptions {
   codingShape?: CodingShape | null;
 }
 
-/** How a correction must keep its format: the six sections only when the turn
- *  asked for the full walkthrough, otherwise whatever the previous answer had. */
-export const repairFormatInstruction = (codingShape?: CodingShape | null): string =>
-  codingShape === 'full'
-    ? 'Keep the same six-section coding format'
-    : 'Keep the SAME format and sections as your previous answer (add none, drop none)';
+/** How a correction must keep its format: name the required sections explicitly
+ *  so the model cannot silently drop them when fixing a bug. */
+export const repairFormatInstruction = (codingShape?: CodingShape | null): string => {
+  if (codingShape === 'full') {
+    return 'Keep the same six-section format: ## Approach, ## Technique, ## Code, ## Dry Run, ## Complexity, ## Interviewer Follow-up Points';
+  }
+  if (codingShape === 'solve') {
+    return 'Keep exactly these three sections in this order: ## Approach, ## Code, ## Complexity (add ## Dry Run between Code and Complexity only if it was in your previous answer)';
+  }
+  return 'Keep the SAME format and sections as your previous answer (add none, drop none)';
+};
 
 const emptyVerdict = (skipReason: NonNullable<Verdict['skipReason']>, language?: VerifyLanguage): Verdict => ({
   passed: false, skipped: true, skipReason, language, results: [], total: 0, passedCount: 0,
@@ -312,6 +317,18 @@ export const verifyCodingAnswer = async (opts: VerifyCodingOptions): Promise<Ver
   }
 };
 
+// JavaScript reserved keywords that cannot be used as identifiers in typeof/call
+// expressions inside the driver template. Any name the method-shorthand regex
+// matches that is in this set must be skipped — `for (...)  {` is the canonical
+// false-positive that caused "attempt to inspect `for` as an identifier".
+const JS_RESERVED = new Set([
+  'for', 'if', 'else', 'while', 'do', 'switch', 'case', 'break', 'continue',
+  'return', 'try', 'catch', 'finally', 'throw', 'new', 'delete', 'typeof',
+  'instanceof', 'in', 'of', 'void', 'yield', 'await', 'async', 'static',
+  'class', 'extends', 'super', 'import', 'export', 'default', 'with',
+  'let', 'const', 'var', 'function', 'null', 'true', 'false',
+]);
+
 // Best-effort entry guess when the model omitted the spec: first def/function/
 // public method name in the code. Returns '' when nothing is confidently found.
 const guessEntry = (code: string, language: VerifyLanguage): string => {
@@ -325,8 +342,13 @@ const guessEntry = (code: string, language: VerifyLanguage): string => {
     if (fn) return fn[1];
     const arrow = code.match(/(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?\(/);
     if (arrow) return arrow[1];
-    const method = code.match(/^\s*([A-Za-z_$][\w$]*)\s*\([^)]*\)\s*\{/m);
-    return method ? method[1] : '';
+    // Method shorthand: `  getBill(product, amount) {`. The opening brace
+    // anchors this, but `for (...)  {`, `if (...) {`, etc. match the same
+    // shape — guard against reserved keywords explicitly.
+    const methods = [...code.matchAll(/^\s*([A-Za-z_$][\w$]*)\s*\([^)]*\)\s*\{/gm)]
+      .map(m => m[1])
+      .filter(n => !JS_RESERVED.has(n));
+    return methods[0] ?? '';
   }
   return '';
 };

@@ -118,7 +118,12 @@ describe('observeAnswerJsSyntax (observe-only reporter)', () => {
 describe('coding repairs follow the turn shape', () => {
   test('repairFormatInstruction: six sections only for full', () => {
     assert.match(repairFormatInstruction('full'), /six-section/);
-    for (const shape of ['solve', 'code', 'debug', 'optimize', 'explain', undefined, null]) {
+    // 'solve' now names its three required sections explicitly instead of the
+    // generic "SAME format" phrase, so the model cannot silently drop them.
+    assert.match(repairFormatInstruction('solve'), /## Approach/);
+    assert.match(repairFormatInstruction('solve'), /## Code/);
+    assert.match(repairFormatInstruction('solve'), /## Complexity/);
+    for (const shape of ['code', 'debug', 'optimize', 'explain', undefined, null]) {
       assert.doesNotMatch(repairFormatInstruction(shape), /six/, String(shape));
       assert.match(repairFormatInstruction(shape), /SAME format and sections as your previous answer/);
     }

@@ -67,16 +67,30 @@ export const isLocallyRunnable = (lang: VerifyLanguage): boolean => LOCAL_LANGUA
  * process per case keeps a crashing/looping case from poisoning the others and
  * makes the timeout per-case.
  */
+// Reserved keywords that cannot appear as the entry identifier in a driver
+// (`typeof for` is a syntax error; `typeof getBill` is fine). The model's
+// spec should never produce one, but `guessEntry` can when a bare `for (...) {`
+// loop is the first method-shorthand-shaped construct in the code.
+const JS_RESERVED_ENTRY = new Set([
+  'for', 'if', 'else', 'while', 'do', 'switch', 'case', 'break', 'continue',
+  'return', 'try', 'catch', 'finally', 'throw', 'new', 'delete', 'typeof',
+  'instanceof', 'in', 'of', 'void', 'yield', 'await', 'async', 'static',
+  'class', 'extends', 'super', 'import', 'export', 'default', 'with',
+  'let', 'const', 'var', 'function', 'null', 'true', 'false',
+]);
+
 /**
- * A valid entry is a plain identifier. We REJECT anything else (returning null
- * → the orchestrator skips) so `entry` can never inject code or break a string
- * literal when interpolated into the driver template. This keeps the harness
- * truly templated even though `entry` originates from the (untrusted) model
- * spec. (The model code body is already sandboxed; this prevents the spec's
- * entry NAME from becoming a second, unsandboxed injection channel and from
- * silently turning a runnable answer into a spurious compile error.)
+ * A valid entry is a plain identifier that is not a reserved keyword. We
+ * REJECT anything else (returning null → the orchestrator skips) so `entry`
+ * can never inject code or break a string literal when interpolated into the
+ * driver template. This keeps the harness truly templated even though `entry`
+ * originates from the (untrusted) model spec. (The model code body is already
+ * sandboxed; this prevents the spec's entry NAME from becoming a second,
+ * unsandboxed injection channel and from silently turning a runnable answer
+ * into a spurious compile error.)
  */
-export const isValidEntry = (entry: string): boolean => /^[A-Za-z_$][\w$]*$/.test(entry);
+export const isValidEntry = (entry: string): boolean =>
+  /^[A-Za-z_$][\w$]*$/.test(entry) && !JS_RESERVED_ENTRY.has(entry);
 
 /** Optional structure hints for dynamically-typed drivers (Python/JS). Absent =
  * every arg/return is a plain JSON value (backward compatible). */

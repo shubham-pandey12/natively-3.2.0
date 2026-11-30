@@ -1207,7 +1207,11 @@ The user triggered this action with a coding problem on screen and NO new questi
             // ACTIVE SKILL block on every V3 turn — finalPromptOverride is its only
             // carrier and V3 is default ON, so `??` never fell through.
             let _wtaSystemPrompt = composeWtaSystemPrompt(_v3p?.system, finalPromptOverride, activeSkill);
-            if (requestSnapshot?.spokenInterview && !requestSnapshot.liveBrainWriter) {
+            // Spoken style ("talk like a real person, not a list") must not apply
+            // to coding/DSA turns: it contradicts the coding contract's required
+            // section format (## Approach / ## Code / ## Complexity). The coding
+            // contract in the user message already governs shape and length.
+            if (requestSnapshot?.spokenInterview && !requestSnapshot.liveBrainWriter && !codingSignals.codingTask) {
                 _wtaSystemPrompt = withSpokenInterviewRules(_wtaSystemPrompt, requestSnapshot.spokenInterview.allowBackgroundDetails);
             }
             // A V3 system whose persona was null (v2 kill-switch) has no diagram
