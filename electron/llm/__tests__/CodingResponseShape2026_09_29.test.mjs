@@ -234,7 +234,8 @@ describe('the composed v2 prompt carries the shape, not six mandatory headings',
   });
 
   test('the solve shape names the technique inside the approach (the Technique section folds into it)', () => {
-    assert.match(CODING_SHAPE_CONTRACTS.solve, /naming the technique or data structure in the first sentence/);
+    assert.match(CODING_SHAPE_CONTRACTS.solve, /Under Approach:[^\n]*name the technique or data structure you settle on/);
+    assert.match(CODING_SHAPE_CONTRACTS.solve, /Under Approach:[^\n]*one short example worked through/);
     assert.match(CODING_SHAPE_CONTRACTS.solve, /"## Approach", "## Code", "## Complexity"/);
     // Headings are named, not written as "## Approach: <description>" — the
     // model copied that form into its answer as "## Approach:".
