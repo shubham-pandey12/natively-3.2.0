@@ -541,6 +541,7 @@ export function createMeeting(
             }
         },
         onRollover: data => diagnostic('rollover', data),
+        onResponseTimeout: () => dispatchBackup('response_timeout'),
         onLeaseDetached: (lease, reason, role) => {
             if (role !== 'active') return;
             deferredRealtime.length = 0;

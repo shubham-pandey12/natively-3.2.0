@@ -2371,3 +2371,27 @@ test('Failover: Gemini Live response timeouts hand the meeting to Flux', async t
     assert.ok(h.brains['deepgram-flux']);
     assert.deepEqual(h.switches.at(-1), { from: 'gemini-live', to: 'deepgram-flux', reason: 'response_timeout', elapsedMs: 0 });
 });
+
+test('A first silent Gemini timeout rescues the question through the writer and keeps Gemini active', async t => {
+    const { FakeClock } = await import('../../autoAnswer/__tests__/fakeClock.mjs');
+    const clock = new FakeClock();
+    const h = failoverToFluxRig(t, { clock });
+    h.session.start();
+    await flush();
+    const gemini = h.brains['gemini-live'];
+    const question = 'How would you shard the orders table?';
+    gemini.emit({ type: 'interviewer_transcript', text: question, final: true, at: clock.now() });
+    gemini.emit({ type: 'interviewer_speech_stopped', at: clock.now() });
+    clock.advance(5_900);
+    await flush();
+    assert.equal(h.writerRequests.length, 0, 'no rescue before 6 s');
+    clock.advance(200);
+    await flush();
+    assert.equal(h.writerRequests.length, 1);
+    assert.equal(h.writerRequests[0].question, question);
+    assert.equal(h.brains['deepgram-flux'], undefined, 'one miss must not switch provider');
+    assert.equal(h.pipelineActivations(), 0);
+    spokenAnswer(gemini, 'late', 'A late Gemini answer.');
+    await flush();
+    assert.equal(h.writerRequests.length, 1);
+});

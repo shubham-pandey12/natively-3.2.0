@@ -14,7 +14,7 @@ const BARGE_IN_SPEECH_SAMPLES = SAMPLE_RATE * 0.6;
 const KEY_CHECK_MS = 5_000;
 // The supervisor's 6 s watchdog is off for OpenRouter (a whole HTTP reply often
 // takes longer), so a request that never starts streaming fails here instead.
-const FIRST_CHUNK_MS = 12_000;
+const FIRST_CHUNK_MS = 6_000;
 // A long answer can stream for well over 25 s. Abort only when the stream
 // stalls (no chunk for STALL_MS), with an outer limit as a last guard.
 const STALL_MS = 15_000;

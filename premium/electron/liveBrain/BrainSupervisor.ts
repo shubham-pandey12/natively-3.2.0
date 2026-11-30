@@ -88,6 +88,8 @@ export class BrainSupervisor<Timer> {
         onEvent(event: LiveBrainEvent, id: LiveBrainId, model: string): OrchestratorDisposition | void;
         onSwitch?(data: { from?: LiveBrainId; to: LiveBrainId; reason: string; elapsedMs: number }): void;
         onRollover?(data: { brain: LiveBrainId; reason: string; elapsedMs: number }): void;
+        /** First missed response: the provider stays active, but the current turn can be rescued. */
+        onResponseTimeout?(id: LiveBrainId): void;
         onLeaseDetached?(lease: { brain: LiveBrain; model: string }, reason: string, role: 'active' | 'standby'): void;
     }) { }
 
@@ -289,6 +291,7 @@ export class BrainSupervisor<Timer> {
                 brain: lease.brain.id, missed: this.missed, source: this.responseTimeoutSource,
             });
             if (this.missed >= 2) this.fail(lease, 'response_timeout');
+            else this.options.onResponseTimeout?.(lease.brain.id);
         }, NO_RESPONSE_MS);
     }
 
