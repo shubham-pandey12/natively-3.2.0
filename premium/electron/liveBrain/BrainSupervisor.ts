@@ -8,13 +8,12 @@ import type { ConversationTurn, LiveBrain, LiveBrainEvent, LiveBrainId, LiveBrai
 
 const FALLBACK_ORDER: readonly LiveBrainId[] = [
     'gemini-live',
+    'openrouter-audio',
     'elevenlabs-realtime',
     'deepgram-flux',
     'deepgram-voice-agent',
     'openai-realtime',
     'amazon-sonic',
-    // Per-turn HTTP, so slowest to answer: the last realtime option before the pipeline.
-    'openrouter-audio',
 ];
 const ROLLOVER_MS = {
     'gemini-live': 13.5 * 60_000,
