@@ -609,14 +609,13 @@ export async function buildV3Prompt(input: BridgeInput): Promise<BridgeResult | 
 
     // Persona resolution must never break a turn: a throwing factory or a null
     // return simply composes without one (today's behaviour).
+    // Routed verdict first (see BridgeInput.codingTask); the keyword check
+    // is the fallback for callers that supply none.
+    const codingTurn = input.codingTask
+      ?? (result.decision.questionTypes as readonly string[]).includes('CODING_TASK');
     let personaBase: string | undefined;
     try {
-      personaBase = input.personaBase?.({
-        // Routed verdict first (see BridgeInput.codingTask); the keyword check
-        // is the fallback for callers that supply none.
-        codingTask: input.codingTask
-          ?? (result.decision.questionTypes as readonly string[]).includes('CODING_TASK'),
-      }) ?? undefined;
+      personaBase = input.personaBase?.({ codingTask: codingTurn }) ?? undefined;
     } catch { personaBase = undefined; }
 
     // The design on the table is prior assistant output — CONVERSATION_STATE
@@ -632,7 +631,11 @@ export async function buildV3Prompt(input: BridgeInput): Promise<BridgeResult | 
     const composed = composePrompt({
       decision: result.decision,
       policy,
-      spokenInterview: input.surface === 'what-to-answer',
+      // Spoken style ("talk like a real person, not a list", 2-3 sentences)
+      // never applies to a coding turn: it fights the coding contract's
+      // Approach / Code / Complexity sections and turned screenshot DSA
+      // answers into prose with no code.
+      spokenInterview: input.surface === 'what-to-answer' && !codingTurn,
       personaBase,
       evidence: scopeFilter.evidence,
       withheldScopes: [...withheldScopes],

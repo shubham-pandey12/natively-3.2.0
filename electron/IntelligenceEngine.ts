@@ -5438,7 +5438,19 @@ export class IntelligenceEngine extends EventEmitter {
                         // BridgeInput.codingTask. AnswerPlanner already
                         // classified the turn; a keyword list disagreeing with it
                         // silently drops the coding contract.
-                        codingTask: isCodingAnswerType(answerPlan.answerType),
+                        // Includes a screenshot / screen-code promotion (the
+                        // same predicate personaBase uses), so a DSA screenshot
+                        // also drops the spoken interview style in the composer.
+                        codingTask: isCodingAnswerType(answerPlan.answerType) || (() => {
+                            try {
+                                const cps = require('./llm/codingPromptSignals') as typeof import('./llm/codingPromptSignals');
+                                const _st = [options?.domContext, (options?.screenContext?.ocrText || (options?.screenContext as any)?.extractedText || (options?.screenContext as any)?.visibleSummary)]
+                                    .filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
+                                    .join('\n\n');
+                                const _r = cps.resolveCodingPromptSignals({ answerType: answerPlan.answerType, question: answerPlan.question, surroundingText: _st || undefined, pinnedModeId: snapshotModeInfo?.id });
+                                return _r.codingTask || cps.isPromotedScreenCodingTurn({ alreadyCoding: false, question: answerPlan.question, hasImages: (imagePaths?.length ?? 0) > 0, screenText: _st || undefined });
+                            } catch { return false; }
+                        })(),
                         // RC-2 Block 3 (session C, 2026-08-21): the V3 system
                         // prompt REPLACES the legacy finalPromptOverride
                         // (wtaSystemPrompt.ts drops it whenever V3 composed), so

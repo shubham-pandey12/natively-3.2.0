@@ -330,7 +330,8 @@ ${promptInstruction.trim()}
             // Live Brain writer turns (2026-11-29) send no answer plan: its length,
             // template and "never fabricate" lines contradicted the writer prompt,
             // which owns shape, length and the background rule.
-            if (answerPlan && !requestSnapshot?.liveBrainWriter) {
+            // Coding turns keep it: they also keep the composed coding prompt.
+            if (answerPlan && (!requestSnapshot?.liveBrainWriter || codingSignals.codingTask)) {
                 intentContextParts.push(formatAnswerPlanForPrompt(answerPlan, isCodeVerificationEnabled(), codingSignals.codingShape));
             }
             if (instructionContext) {
@@ -1224,7 +1225,12 @@ The user triggered this action with a coding problem on screen and NO new questi
             // prompt is replaced, not wrapped: its voice, length and grounding
             // rules contradicted the live rules. Only the diagram contract and a
             // typed /skill carry over.
-            if (requestSnapshot?.liveBrainWriter) {
+            // Coding/DSA turns (typed or screenshot) keep the composed prompt:
+            // the coding contract (## Approach / ## Code / ## Complexity, plus
+            // the screen-code rules) lives in that system prompt, and the
+            // writer prompt's "one plain paragraph, ~100 words" rules turned a
+            // screenshot of a problem into a text-only answer with no code.
+            if (requestSnapshot?.liveBrainWriter && !codingSignals.codingTask) {
                 _wtaSystemPrompt = buildLiveBrainWriterSystemPrompt({
                     includeBackground: requestSnapshot.spokenInterview?.allowBackgroundDetails ?? false,
                     diagramContract: withDiagramContract('', diagramTurn, { tier: v2Tier, surface: 'live' }),

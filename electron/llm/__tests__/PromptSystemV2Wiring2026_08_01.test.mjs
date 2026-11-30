@@ -195,7 +195,7 @@ describe('universal coding contract — every surface resolves its signals throu
   const SURFACES = [
     ['../../ipcHandlers.ts', 3],       // V3 personaBase, manual chat base prompt, phone chat
     ['../../LLMHelper.ts', 2],         // _streamChatInner + chatWithGemini
-    ['../../IntelligenceEngine.ts', 3],// V3 personaBase + both validator stand-downs
+    ['../../IntelligenceEngine.ts', 4],// V3 personaBase + bridge codingTask (screenshot promotion) + both validator stand-downs
     ['../WhatToAnswerLLM.ts', 1],
     ['../AnswerLLM.ts', 1],
   ];

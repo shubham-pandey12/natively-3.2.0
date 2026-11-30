@@ -121,7 +121,9 @@ test('WhatToAnswerLLM replaces the composed prompt on writer turns and leaves ot
     assert.doesNotMatch(wta, /buildLiveBrainWriterSystemPrompt\(\s*_wtaSystemPrompt/);
     assert.match(wta, /requestSnapshot\?\.spokenInterview && !requestSnapshot\.liveBrainWriter/);
     assert.match(wta, /requestSnapshot\?\.liveBrainWriter \? stripAppDefaultLength\(_wtaUserComposed\) : _wtaUserComposed/);
-    assert.match(wta, /if \(answerPlan && !requestSnapshot\?\.liveBrainWriter\)/);
+    assert.match(wta, /if \(answerPlan && \(!requestSnapshot\?\.liveBrainWriter \|\| codingSignals\.codingTask\)\)/);
+    // Coding/DSA turns (incl. screenshots) keep the composed prompt and its coding contract.
+    assert.match(wta, /if \(requestSnapshot\?\.liveBrainWriter && !codingSignals\.codingTask\) \{\s*_wtaSystemPrompt = buildLiveBrainWriterSystemPrompt/);
     const engine = fs.readFileSync(path.resolve(__dirname, '../../IntelligenceEngine.ts'), 'utf8');
     assert.match(engine, /options\?\.liveBrain \|\| options\?\.privateDraft \? \{ liveBrainWriter: true as const \}/);
     assert.match(engine, /liveBrainWriter:\s*Boolean\(options\?\.liveBrain \|\| options\?\.privateDraft\)/);
